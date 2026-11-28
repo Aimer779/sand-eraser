@@ -34,8 +34,8 @@
     var N = this.N;
     var M = this.M;
 
-    this.hubHalf = 0.068;
-    this.hubClearRadius = 0.078;
+    this.hubHalf = 0.050;
+    this.hubClearRadius = 0.058;
     this.sandRadius = 1.0;
 
     this.baseH = new Float32Array(N * N);
@@ -857,7 +857,7 @@
     }
 
     if (bandSum < 0.8) return null;
-    if (this.totalBladeLoad > this.depressionVolume * 1.15 + 35) return null;
+    if (this.totalBladeLoad > this.depressionVolume * 2.2 + 120) return null;
 
     var bestBand = 0;
     var bestScore = -1;

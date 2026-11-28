@@ -78,26 +78,26 @@
 
     // Pure black-obsidian background + soft outer halo fading smoothly to zero before canvas boundary
     vec3 bgCol = vec3(0.01176, 0.01176, 0.01568);
-    float haloFade = smoothstep(1.084, 1.036, r);
-    float outerHalo = exp(-max(0.0, r - 1.035) * 38.0) * 0.24 * haloFade;
-    bgCol += vec3(0.86, 0.90, 0.98) * outerHalo;
+    float haloFade = smoothstep(1.082, 1.022, r);
+    float outerHalo = exp(-max(0.0, r - 1.024) * 44.0) * 0.25 * haloFade;
+    bgCol += vec3(0.88, 0.91, 0.99) * outerHalo;
 
-    if (r > 1.072) {
+    if (r > 1.048) {
       fragColor = vec4(bgCol, 1.0);
       return;
     }
 
-    // Outer dark bezel + bright white illuminated ring matching video (continuous 360°)
+    // Sleek narrow glowing white LED ring (~2.7% of radius) + slim outer dark bezel
     if (r > 1.00) {
-      float rimIn = smoothstep(0.996, 1.004, r);
-      float rimOut = 1.0 - smoothstep(1.038, 1.048, r);
+      float rimIn = smoothstep(0.996, 1.003, r);
+      float rimOut = 1.0 - smoothstep(1.024, 1.031, r);
       float ledMask = rimIn * rimOut;
 
-      float ringProfile = sin(clamp((r - 1.0) / 0.042, 0.0, 1.0) * 3.14159);
-      vec3 ledCol = mix(vec3(0.80, 0.83, 0.89), vec3(0.99, 0.99, 1.0), pow(ringProfile, 0.55));
+      float ringProfile = sin(clamp((r - 1.0) / 0.027, 0.0, 1.0) * 3.14159);
+      vec3 ledCol = mix(vec3(0.76, 0.80, 0.88), vec3(0.995, 0.995, 1.0), pow(ringProfile, 0.50));
 
-      float outerBezel = smoothstep(1.040, 1.046, r) * (1.0 - smoothstep(1.064, 1.072, r));
-      vec3 bezelCol = vec3(0.09, 0.09, 0.10) * outerBezel;
+      float outerBezel = smoothstep(1.026, 1.031, r) * (1.0 - smoothstep(1.041, 1.048, r));
+      vec3 bezelCol = vec3(0.08, 0.08, 0.09) * outerBezel;
       vec3 col = mix(bgCol, ledCol, ledMask) + bezelCol * (1.0 - ledMask);
       fragColor = vec4(col, 1.0);
       return;
@@ -235,49 +235,69 @@
     vec2 bladePerp = vec2(-bladeDir.y, bladeDir.x);
 
     // Depth-aware blade cast shadow along -Lkey.xy
-    float bladeElev = 0.20;
-    vec2 shadowOffset = -Lkey.xy * clamp((bladeElev - h) * 0.042, 0.005, 0.028);
+    float bladeElev = 0.18;
+    vec2 shadowOffset = -Lkey.xy * clamp((bladeElev - h) * 0.040, 0.004, 0.025);
     vec2 pShad = p - shadowOffset;
     float dShadPerp = abs(dot(pShad, bladePerp));
     float dShadAlong = abs(dot(pShad, bladeDir));
     if (dShadAlong < 0.996) {
-      float bladeShadowMask = (1.0 - smoothstep(0.006, 0.019, dShadPerp)) * smoothstep(0.055, 0.085, dShadAlong);
-      lit *= (1.0 - bladeShadowMask * 0.48);
+      float bladeShadowMask = (1.0 - smoothstep(0.0045, 0.0155, dShadPerp)) * smoothstep(0.044, 0.068, dShadAlong);
+      lit *= (1.0 - bladeShadowMask * 0.46);
     }
 
-    // Actual scraper blade bar
+    // Actual scraper blade bar: dark charcoal-plum with cool lavender-silver spine & LED rim reflection
     float dPerp = dot(p, bladePerp);
     float absPerp = abs(dPerp);
     float dAlong = abs(dot(p, bladeDir));
-    float halfBladeW = 0.0086;
-    if (dAlong < 0.999 && absPerp < halfBladeW + 0.004) {
-      float bladeAlpha = 1.0 - smoothstep(halfBladeW - 0.0018, halfBladeW + 0.0018, absPerp);
+    float halfBladeW = 0.0085;
+    if (dAlong < 0.999 && absPerp < halfBladeW + 0.0035) {
+      float bladeAlpha = 1.0 - smoothstep(halfBladeW - 0.0016, halfBladeW + 0.0016, absPerp);
       float edgeBevel = clamp(dot(bladePerp * sign(dPerp + 1e-6), Lkey.xy), -1.0, 1.0);
-      float topSpec = smoothstep(halfBladeW * 0.2, halfBladeW * 0.95, absPerp) * max(edgeBevel, 0.0);
-      vec3 bladeCol = vec3(0.11, 0.09, 0.11) + vec3(0.32, 0.29, 0.34) * topSpec;
-      // Subtle center sheen along blade spine
-      bladeCol += vec3(0.12, 0.10, 0.13) * (1.0 - smoothstep(0.0, halfBladeW * 0.55, absPerp));
+      float topSpec = smoothstep(halfBladeW * 0.18, halfBladeW * 0.92, absPerp) * max(edgeBevel, 0.0);
+      float spine = 1.0 - smoothstep(0.0, halfBladeW * 0.52, absPerp);
+      float rimRefl = smoothstep(0.42, 0.98, dAlong);
+      float angleMod = 0.65 + 0.35 * abs(dot(bladePerp, Lkey.xy));
+
+      vec3 bladeCol = vec3(0.085, 0.072, 0.10);
+      bladeCol += vec3(0.46, 0.42, 0.54) * topSpec * angleMod;
+      bladeCol += vec3(0.24, 0.21, 0.28) * spine * (0.6 + 0.5 * rimRefl);
+      bladeCol += vec3(0.44, 0.44, 0.52) * rimRefl * (0.28 + 0.45 * topSpec);
       lit = mix(lit, bladeCol, bladeAlpha);
     }
 
-    // Central translucent square acrylic hub
-    float hubHalf = 0.068;
+    // Compact clear-acrylic square hub with directional glass rim refraction
+    float hubHalf = 0.050;
     vec2 pHubLocal = vec2(dot(p, bladeDir), dot(p, bladePerp));
     vec2 pHubShadow = vec2(dot(p - shadowOffset * 0.85, bladeDir), dot(p - shadowOffset * 0.85, bladePerp));
-    float sdHubShadow = sdRoundBox(pHubShadow, vec2(hubHalf), 0.014);
-    float hubShadowMask = 1.0 - smoothstep(-0.004, 0.018, sdHubShadow);
-    lit *= (1.0 - hubShadowMask * 0.22);
+    float sdHubShadow = sdRoundBox(pHubShadow, vec2(hubHalf), 0.011);
+    float hubShadowMask = 1.0 - smoothstep(-0.004, 0.015, sdHubShadow);
+    lit *= (1.0 - hubShadowMask * 0.20);
 
-    float sdHub = sdRoundBox(pHubLocal, vec2(hubHalf), 0.014);
-    if (sdHub < 0.006) {
-      float hubAlpha = 1.0 - smoothstep(-0.0025, 0.0025, sdHub);
-      // Frosted translucent refraction feel: soften underlying sand + glass specular
-      vec3 frosted = mix(lit, vec3(0.56, 0.53, 0.49), 0.50);
-      float rimBevel = exp(-abs(sdHub + 0.003) * 260.0);
-      float axleRing = exp(-abs(length(p) - 0.028) * 240.0);
-      vec3 hubCol = frosted + vec3(0.38, 0.39, 0.43) * rimBevel * 0.72 + vec3(0.16, 0.17, 0.19) * axleRing;
-      // Dark axle center dot
-      hubCol = mix(hubCol, vec3(0.14, 0.13, 0.14), (1.0 - smoothstep(0.012, 0.018, length(p))) * 0.65);
+    float sdHub = sdRoundBox(pHubLocal, vec2(hubHalf), 0.011);
+    if (sdHub < 0.005) {
+      float hubAlpha = 1.0 - smoothstep(-0.0022, 0.0022, sdHub);
+      // Clear acrylic look: keeps sand & blade subtly visible underneath with cool glass tint
+      vec3 clearGlass = mix(lit, vec3(0.62, 0.59, 0.56), 0.30);
+
+      // Approximate box-edge normal in world space for directional acrylic bevel specular
+      vec2 edgeLocal = abs(pHubLocal.x) > abs(pHubLocal.y)
+        ? vec2(sign(pHubLocal.x), 0.0)
+        : vec2(0.0, sign(pHubLocal.y));
+      vec2 edgeWorld = edgeLocal.x * bladeDir + edgeLocal.y * bladePerp;
+      float edgeSun = clamp(dot(edgeWorld, Lkey.xy), -0.4, 1.0);
+
+      float rimBevel = exp(-abs(sdHub + 0.0025) * 320.0);
+      float innerBevel = exp(-abs(sdHub + 0.008) * 260.0);
+      float axleRing = exp(-abs(length(p) - 0.022) * 260.0);
+
+      vec3 hubCol = clearGlass;
+      hubCol += vec3(0.44, 0.47, 0.54) * rimBevel * (0.45 + 0.65 * max(edgeSun, 0.0));
+      hubCol += vec3(0.22, 0.24, 0.28) * innerBevel * 0.48;
+      hubCol += vec3(0.20, 0.21, 0.24) * axleRing;
+      // Compact metallic axle pin + tiny glint
+      float pinMask = 1.0 - smoothstep(0.008, 0.012, length(p));
+      float pinGlint = 1.0 - smoothstep(0.002, 0.005, length(p - Lkey.xy * 0.003));
+      hubCol = mix(hubCol, vec3(0.15, 0.14, 0.16) + vec3(0.28) * pinGlint, pinMask * 0.72);
       lit = mix(lit, hubCol, hubAlpha);
     }
 
@@ -506,8 +526,8 @@
     );
 
     ctx.beginPath();
-    ctx.arc(center, center, sandR * 1.02, 0, Math.PI * 2);
-    ctx.lineWidth = sandR * 0.04;
+    ctx.arc(center, center, sandR * 1.0135, 0, Math.PI * 2);
+    ctx.lineWidth = sandR * 0.027;
     ctx.strokeStyle = '#f2f5fb';
     ctx.stroke();
 
@@ -517,7 +537,7 @@
     ctx.fillRect(-sandR * 0.995, -sandR * 0.009, sandR * 1.99, sandR * 0.018);
 
     ctx.fillStyle = 'rgba(220, 214, 205, 0.55)';
-    var hub = sandR * 0.068;
+    var hub = sandR * 0.050;
     ctx.fillRect(-hub, -hub, hub * 2, hub * 2);
     ctx.restore();
   };
