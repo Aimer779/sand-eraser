@@ -737,8 +737,13 @@
           loadNext[b + 1] += share * 0.5;
         }
       }
+      // 3. Natural under-blade bedding / ironing so excess sand flattens out smoothly
+      var hasPits = this.depressionVolume > 12.0;
+      var decay = hasPits ? Math.exp(-0.042 * stepAngle) : Math.exp(-0.26 * stepAngle);
+      var floorDrain = (hasPits ? 0.05 : 0.52) * stepAngle;
       for (var k = 0; k < M; k++) {
-        load[k] = clamp(loadNext[k], 0, 72.0);
+        var nextLoad = loadNext[k] * decay - floorDrain;
+        load[k] = nextLoad > 0.002 ? clamp(nextLoad, 0, 72.0) : 0;
       }
     }
 
@@ -776,9 +781,10 @@
       if (sp.phase >= 1) {
         sp.state = 'pouring';
         sp.phase = 0;
+        sp.pourDuration = this.depressionVolume < 160 ? 0.36 : 0.58;
       }
     } else if (sp.state === 'pouring') {
-      sp.phase += dt / 0.62;
+      sp.phase += dt / (sp.pourDuration || 0.58);
       this.pourSand(sp.u, sp.v, dt, 0.165, 2.85);
       if (sp.phase >= 1) {
         sp.state = 'leaving';
@@ -817,6 +823,7 @@
     }
 
     if (bandSum < 0.8) return null;
+    if (this.totalBladeLoad > this.depressionVolume * 1.15 + 35) return null;
 
     var bestBand = 0;
     var bestScore = -1;
@@ -831,6 +838,8 @@
         bestBand = b;
       }
     }
+
+    if (bestScore <= 1.2) return null;
 
     var targetR = clamp(0.13 + ((bestBand + 0.5) / 8) * 0.79 + (Math.random() - 0.5) * 0.06, 0.17, 0.78);
     // Drop slightly ahead of the blade's upcoming sweep on either half, biased toward lower-right / center like video
@@ -943,7 +952,7 @@
     if (dep > 8.0) {
       this.hadSignificantDepression = true;
       this.smoothedNotified = false;
-    } else if (this.hadSignificantDepression && !this.smoothedNotified && dep < 0.45) {
+    } else if (this.hadSignificantDepression && !this.smoothedNotified && dep < 0.45 && loadSum < 12.0) {
       this.smoothedNotified = true;
       this.hadSignificantDepression = false;
       if (this.onSmoothed) this.onSmoothed();
