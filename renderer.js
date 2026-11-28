@@ -545,35 +545,69 @@
   SandRenderer.prototype._drawSpoonSilhouette = function (ctx, targetU, targetV, tiltProgress, opacity) {
     var pt = this.trayToPx(targetU, targetV);
     var scale = pt.scale;
-    var hasFilter = 'filter' in ctx;
     var angle = 0.84 - tiltProgress * 0.24; // Points toward bottom-right corner (+u, +v) like video
 
     ctx.save();
     ctx.globalAlpha = opacity;
 
-    // Layer 1: Soft diffused cast shadow onto sand below
+    // Layer 1: Soft diffused cast shadow onto sand below (feathered via gradients, avoiding ctx.filter)
     ctx.save();
     ctx.translate(pt.x + scale * 0.012, pt.y + scale * 0.052);
     ctx.rotate(angle);
-    if (hasFilter) ctx.filter = 'blur(7px)';
-    ctx.fillStyle = 'rgba(10, 7, 5, 0.30)';
+
+    ctx.save();
+    ctx.scale(1, 0.65);
+    var bowlShadowGrad = ctx.createRadialGradient(0, 0, scale * 0.015, 0, 0, scale * 0.138);
+    bowlShadowGrad.addColorStop(0, 'rgba(10, 7, 5, 0.28)');
+    bowlShadowGrad.addColorStop(0.45, 'rgba(10, 7, 5, 0.19)');
+    bowlShadowGrad.addColorStop(0.78, 'rgba(10, 7, 5, 0.06)');
+    bowlShadowGrad.addColorStop(1, 'rgba(10, 7, 5, 0.0)');
+    ctx.fillStyle = bowlShadowGrad;
     ctx.beginPath();
-    ctx.ellipse(0, 0, scale * 0.092, scale * 0.060, 0, 0, Math.PI * 2);
+    ctx.arc(0, 0, scale * 0.138, 0, Math.PI * 2);
     ctx.fill();
-    ctx.beginPath();
-    ctx.moveTo(scale * 0.065, -scale * 0.014);
-    ctx.lineTo(scale * 0.56, -scale * 0.032);
-    ctx.lineTo(scale * 0.56, scale * 0.032);
-    ctx.lineTo(scale * 0.065, scale * 0.014);
-    ctx.closePath();
-    ctx.fill();
+    ctx.restore();
+
+    var shadowPasses = [
+      { pad: 0.022, alpha: 0.06 },
+      { pad: 0.012, alpha: 0.09 },
+      { pad: 0.004, alpha: 0.12 }
+    ];
+    for (var sp = 0; sp < shadowPasses.length; sp++) {
+      var pass = shadowPasses[sp];
+      var hShadowGrad = ctx.createLinearGradient(scale * 0.06, 0, scale * 0.56, 0);
+      hShadowGrad.addColorStop(0, 'rgba(10, 7, 5, ' + pass.alpha + ')');
+      hShadowGrad.addColorStop(0.65, 'rgba(10, 7, 5, ' + (pass.alpha * 0.55).toFixed(3) + ')');
+      hShadowGrad.addColorStop(1, 'rgba(10, 7, 5, 0.0)');
+      ctx.fillStyle = hShadowGrad;
+      ctx.beginPath();
+      ctx.moveTo(scale * 0.065, -scale * (0.014 + pass.pad));
+      ctx.lineTo(scale * 0.56, -scale * (0.032 + pass.pad));
+      ctx.lineTo(scale * 0.56, scale * (0.032 + pass.pad));
+      ctx.lineTo(scale * 0.065, scale * (0.014 + pass.pad));
+      ctx.closePath();
+      ctx.fill();
+    }
     ctx.restore();
 
     // Layer 2: Out-of-focus foreground underlit ceramic spoon bowl + tapered neck
     ctx.save();
     ctx.translate(pt.x, pt.y);
     ctx.rotate(angle);
-    if (hasFilter) ctx.filter = 'blur(1.6px)';
+
+    // Subtle soft DoF halo under handle and ceramic bowl
+    var handleHaloGrad = ctx.createLinearGradient(scale * 0.06, 0, scale * 0.56, 0);
+    handleHaloGrad.addColorStop(0, 'rgba(220, 214, 206, 0.24)');
+    handleHaloGrad.addColorStop(0.55, 'rgba(216, 210, 202, 0.14)');
+    handleHaloGrad.addColorStop(1, 'rgba(210, 206, 200, 0.0)');
+    ctx.fillStyle = handleHaloGrad;
+    ctx.beginPath();
+    ctx.moveTo(scale * 0.066, -scale * 0.020);
+    ctx.lineTo(scale * 0.56, -scale * 0.032);
+    ctx.lineTo(scale * 0.56, scale * 0.032);
+    ctx.lineTo(scale * 0.066, scale * 0.020);
+    ctx.closePath();
+    ctx.fill();
 
     // Tapered translucent white handle fading smoothly into transparency
     var handleGrad = ctx.createLinearGradient(scale * 0.06, 0, scale * 0.56, 0);
@@ -587,6 +621,16 @@
     ctx.lineTo(scale * 0.56, -scale * 0.025);
     ctx.lineTo(scale * 0.56, scale * 0.025);
     ctx.lineTo(scale * 0.068, scale * 0.013);
+    ctx.closePath();
+    ctx.fill();
+
+    // Soft outer halo for teardrop bowl rim
+    var haloScale = scale * 1.045;
+    ctx.fillStyle = 'rgba(220, 214, 206, 0.22)';
+    ctx.beginPath();
+    ctx.moveTo(haloScale * 0.086, 0);
+    ctx.bezierCurveTo(haloScale * 0.072, -haloScale * 0.052, -haloScale * 0.042, -haloScale * 0.068, -haloScale * 0.092, 0);
+    ctx.bezierCurveTo(-haloScale * 0.042, haloScale * 0.068, haloScale * 0.072, haloScale * 0.052, haloScale * 0.086, 0);
     ctx.closePath();
     ctx.fill();
 
