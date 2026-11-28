@@ -54,7 +54,7 @@
     this.bladeLoadTmp = new Float32Array(M);
 
     // Match 0:00 of the reference video (~1 o'clock to 7 o'clock)
-    this.bladeAngle = -1.24;
+    this.bladeAngle = -0.35;
     this.angularSpeed = 1.01; // rad/s (~6.22s/rev, counterclockwise = angle decreases)
     this.speedMultiplier = 1.0;
     this.paused = false;
@@ -90,7 +90,7 @@
     this._carveWeights = new Float32Array(N * N);
 
     this._initGridCoords();
-    this.applyPreset('sad');
+    this.applyPreset('laugh');
   }
 
   SandSimulation.prototype._initGridCoords = function () {
@@ -419,6 +419,8 @@
 
     if (name === 'sad') {
       this.bladeAngle = -1.24;
+    } else if (name === 'laugh') {
+      this.bladeAngle = -0.35;
     }
 
     // Gentle initial slumping so walls look natural immediately

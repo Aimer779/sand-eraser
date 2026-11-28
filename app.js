@@ -48,7 +48,6 @@
         introVeil.classList.add('is-leaving');
         introVeil.classList.add('is-done');
       }
-      if (typeof sim !== 'undefined' && sim) sim.triggerOpeningSpoon();
       window.removeEventListener('pointerdown', onIntroSkip, true);
       window.removeEventListener('keydown', onIntroSkip, true);
     }
@@ -57,7 +56,6 @@
       if (introFinished) return;
       introFinished = true;
       appEl.classList.remove('is-intro');
-      if (typeof sim !== 'undefined' && sim) sim.triggerOpeningSpoon();
       if (introVeil) {
         introVeil.classList.add('is-leaving');
         introDoneTimer = setTimeout(function () {
@@ -407,8 +405,7 @@
 
     btnResetSad.addEventListener('click', function () {
       audio.unlock();
-      sim.applyPreset('sad');
-      sim.triggerOpeningSpoon();
+      sim.applyPreset('laugh');
       audio.triggerStamp();
       showWhisper('已重演开场图案', false, 2000);
     });
