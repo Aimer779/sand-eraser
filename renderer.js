@@ -121,7 +121,7 @@
 
     float dhdu = ((hTR + 2.0 * hR + hBR) - (hTL + 2.0 * hL + hBL)) * 0.25;
     float dhdv = ((hBL + 2.0 * hB + hBR) - (hTL + 2.0 * hT + hTR)) * 0.25;
-    float slopeScale = 17.5;
+    float slopeScale = 19.0;
     vec3 N = normalize(vec3(-dhdu * slopeScale, -dhdv * slopeScale, 1.0));
 
     // Multi-scale organic quartz grain (dual-frequency rotated lattice + continuous mineral drift)
@@ -163,12 +163,12 @@
       float occH = sampleH(sp);
       float diff = occH - rayH;
       if (diff > 0.0) {
-        shadow -= clamp(diff * 5.2, 0.0, 0.85) * (1.0 - float(i) / 14.0);
+        shadow -= clamp(diff * 6.4, 0.0, 0.90) * (1.0 - float(i) / 14.0);
       }
     }
-    shadow = clamp(shadow, 0.14, 1.0);
+    shadow = clamp(shadow, 0.07, 1.0);
 
-    // Wider-ring ambient occlusion for pit depth & ridge uplift
+    // Multi-scale ambient occlusion (wide crater ring + tight pinhole ring)
     float aoSum = 0.0;
     float aoR = 0.036;
     aoSum += sampleH(p + vec2( aoR,  0.0));
@@ -179,9 +179,18 @@
     aoSum += sampleH(p + vec2(-aoR * 0.7,  aoR * 0.7));
     aoSum += sampleH(p + vec2( aoR * 0.7, -aoR * 0.7));
     aoSum += sampleH(p + vec2(-aoR * 0.7, -aoR * 0.7));
-    float avgLocalH = aoSum * 0.125;
-    float relH = min(0.0, h - avgLocalH) * 1.45 + max(0.0, h) * 0.44 + min(0.0, h) * 0.42;
-    float cavityAO = clamp(0.94 + relH, 0.22, 1.15);
+    float avgWideH = aoSum * 0.125;
+
+    float aoR2 = 0.015;
+    float avgTightH = 0.25 * (
+      sampleH(p + vec2( aoR2, 0.0)) +
+      sampleH(p + vec2(-aoR2, 0.0)) +
+      sampleH(p + vec2(0.0,  aoR2)) +
+      sampleH(p + vec2(0.0, -aoR2))
+    );
+    float avgLocalH = mix(avgWideH, avgTightH, 0.45);
+    float relH = min(0.0, h - avgLocalH) * 1.65 + max(0.0, h) * 0.44 + min(0.0, h) * 0.56;
+    float cavityAO = clamp(0.95 + relH, 0.14, 1.15);
 
     // Authentic 360-degree LED rim radial falloff (luminous outer perimeter -> moodier center)
     float radialLight = mix(0.68, 1.12, pow(smoothstep(0.08, 0.985, r), 1.45));
@@ -199,8 +208,8 @@
     sandBase += vec3(0.09, 0.085, 0.075) * paleSilica;
     sandBase *= 0.991 + 0.018 * concentric;
 
-    // Deep warm-umber pit shadows + neutral 5500K key light + cool-ivory LED rim wash
-    vec3 shadowTint = vec3(0.16, 0.12, 0.09);
+    // Deep warm-charcoal pit shadows + neutral 5500K key light + cool-ivory LED rim wash
+    vec3 shadowTint = vec3(0.11, 0.085, 0.062);
     vec3 keyLightCol = vec3(0.99, 0.97, 0.94);
     vec3 rimLightCol = vec3(0.95, 0.97, 1.0);
 

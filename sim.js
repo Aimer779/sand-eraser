@@ -30,7 +30,7 @@
   function SandSimulation(options) {
     options = options || {};
     this.N = options.gridSize || 320;
-    this.M = options.bladeBins || 280;
+    this.M = options.bladeBins || 360;
     var N = this.N;
     var M = this.M;
 
@@ -162,16 +162,16 @@
 
           var pit = 0;
           if (dEyeL < 1.15) {
-            var pL = smoothstep(1.02, 0.0, dEyeL);
-            pit = Math.max(pit, pL * 0.56);
+            var pL = Math.pow(smoothstep(1.02, 0.0, dEyeL), 0.62);
+            pit = Math.max(pit, pL * 0.66);
           }
           if (dEyeR < 1.15) {
-            var pR = smoothstep(1.02, 0.0, dEyeR);
-            pit = Math.max(pit, pR * 0.54);
+            var pR = Math.pow(smoothstep(1.02, 0.0, dEyeR), 0.62);
+            pit = Math.max(pit, pR * 0.64);
           }
           if (dFrown < 1.15) {
-            var pF = smoothstep(1.04, 0.0, dFrown);
-            pit = Math.max(pit, pF * 0.50);
+            var pF = Math.pow(smoothstep(1.04, 0.0, dFrown), 0.64);
+            pit = Math.max(pit, pF * 0.58);
           }
 
           // Subtle natural micro variation on flat sand
@@ -351,10 +351,9 @@
         var dist = Math.hypot(uc - u, vc - v);
         if (dist < radius) {
           var profile = smoothstep(radius, 0, dist);
-          var grainJitter = 0.90 + 0.20 * hash2(x + dt * 31.7, y - dt * 17.3);
           var curH = this.baseH[idx];
           var headroom = curH > 0 ? clamp(1.0 - curH / 0.76, 0.10, 1.0) : 1.0;
-          var add = Math.pow(profile, 1.45) * amount * grainJitter * headroom;
+          var add = Math.pow(profile, 1.45) * amount * headroom;
           this.baseH[idx] = clamp(curH + add, -0.92, 0.85);
           this.grooveMask[idx] *= 1 - 0.7 * profile;
         }
@@ -561,9 +560,11 @@
     var mask = this.insideMask;
     d.fill(0);
 
-    // 8-neighbor isotropic angle-of-repose slumping (prevents diamond pyramid faceting on mounds)
+    // 8-neighbor isotropic angle-of-repose slumping (soft mounds, crisp dry-sand crater rims)
     var rateOrtho = rate * 0.68;
     var rateDiag = rate * 0.34;
+    var talusPit = 0.066;
+    var talusPitDiag = talusPit * 1.4142;
     var talusDiag = talus * 1.4142;
 
     for (var y = 0; y < N; y++) {
@@ -572,39 +573,48 @@
         var idx = row + x;
         if (!mask[idx]) continue;
         var h0 = h[idx];
+        var isPit0 = h0 < -0.02;
 
         if (x + 1 < N && mask[idx + 1]) {
-          var dhx = h[idx + 1] - h0;
+          var h1 = h[idx + 1];
+          var dhx = h1 - h0;
           var ax = dhx < 0 ? -dhx : dhx;
-          if (ax > talus) {
-            var fx = (ax - talus) * rateOrtho * (dhx > 0 ? 1 : -1);
+          var tLimX = (isPit0 || h1 < -0.02) ? talusPit : talus;
+          if (ax > tLimX) {
+            var fx = (ax - tLimX) * rateOrtho * (dhx > 0 ? 1 : -1);
             d[idx] += fx;
             d[idx + 1] -= fx;
           }
         }
         if (y + 1 < N && mask[idx + N]) {
-          var dhy = h[idx + N] - h0;
+          var h2 = h[idx + N];
+          var dhy = h2 - h0;
           var ay = dhy < 0 ? -dhy : dhy;
-          if (ay > talus) {
-            var fy = (ay - talus) * rateOrtho * (dhy > 0 ? 1 : -1);
+          var tLimY = (isPit0 || h2 < -0.02) ? talusPit : talus;
+          if (ay > tLimY) {
+            var fy = (ay - tLimY) * rateOrtho * (dhy > 0 ? 1 : -1);
             d[idx] += fy;
             d[idx + N] -= fy;
           }
         }
         if (x + 1 < N && y + 1 < N && mask[idx + N + 1]) {
-          var dh1 = h[idx + N + 1] - h0;
+          var h3 = h[idx + N + 1];
+          var dh1 = h3 - h0;
           var a1 = dh1 < 0 ? -dh1 : dh1;
-          if (a1 > talusDiag) {
-            var f1 = (a1 - talusDiag) * rateDiag * (dh1 > 0 ? 1 : -1);
+          var tLimD1 = (isPit0 || h3 < -0.02) ? talusPitDiag : talusDiag;
+          if (a1 > tLimD1) {
+            var f1 = (a1 - tLimD1) * rateDiag * (dh1 > 0 ? 1 : -1);
             d[idx] += f1;
             d[idx + N + 1] -= f1;
           }
         }
         if (x - 1 >= 0 && y + 1 < N && mask[idx + N - 1]) {
-          var dh2 = h[idx + N - 1] - h0;
+          var h4 = h[idx + N - 1];
+          var dh2 = h4 - h0;
           var a2 = dh2 < 0 ? -dh2 : dh2;
-          if (a2 > talusDiag) {
-            var f2 = (a2 - talusDiag) * rateDiag * (dh2 > 0 ? 1 : -1);
+          var tLimD2 = (isPit0 || h4 < -0.02) ? talusPitDiag : talusDiag;
+          if (a2 > tLimD2) {
+            var f2 = (a2 - tLimD2) * rateDiag * (dh2 > 0 ? 1 : -1);
             d[idx] += f2;
             d[idx + N - 1] -= f2;
           }
@@ -674,33 +684,57 @@
 
           var swept = s >= 0 ? (fwd0 >= 0 && fwd1 < 0) : (fwd0 <= 0 && fwd1 > 0);
           if (swept) {
-            var bin = clamp(Math.floor(((s + 1) * 0.5) * M), 0, M - 1);
+            var binF = clamp(((s + 1) * 0.5) * (M - 1), 0, M - 1);
+            var b0 = Math.floor(binF);
+            var b1 = Math.min(M - 1, b0 + 1);
+            var frac = binF - b0;
+            var w0 = 1 - frac;
+            var w1 = frac;
             var hVal = this.baseH[idx];
             if (hVal > 0.0005) {
               this.baseH[idx] = 0;
-              load[bin] += hVal;
-            } else if (hVal < -0.0005 && load[bin] > 0.0005) {
-              // Fill pit from blade reservoir
-              var need = -hVal;
-              var give = Math.min(need, load[bin] * 0.92);
-              this.baseH[idx] = hVal + give;
-              load[bin] -= give;
+              load[b0] += hVal * w0;
+              load[b1] += hVal * w1;
+            } else if (hVal < -0.0005) {
+              var availSwept = load[b0] * w0 + load[b1] * w1;
+              if (availSwept > 0.0005) {
+                // Bounded per-cell fill with bilinear bin withdrawal prevents scan-order starvation striations
+                var need = -hVal;
+                var give = Math.min(need, availSwept * 0.48);
+                this.baseH[idx] = hVal + give;
+                var d0 = Math.min(load[b0], give * w0);
+                var d1 = Math.min(load[b1], give * w1);
+                load[b0] -= d0;
+                load[b1] -= d1;
+                var rem = give - (d0 + d1);
+                if (rem > 0) {
+                  if (load[b0] > load[b1]) load[b0] = Math.max(0, load[b0] - rem);
+                  else load[b1] = Math.max(0, load[b1] - rem);
+                }
+              }
             }
             this.grooveMask[idx] = Math.min(1.0, this.grooveMask[idx] + 0.88);
           } else {
-            // Leading bow-wave toe trickles sand into deep depressions ahead of the blade
+            // Tight advancing-lip avalanche into entering edge of pit (bilinearly sampled)
             var fwdSigned = s >= 0 ? fwd1 : -fwd1;
-            if (fwdSigned > 0 && fwdSigned < 0.14) {
+            if (fwdSigned > 0 && fwdSigned < 0.032) {
               var hAhead = this.baseH[idx];
               if (hAhead < -0.012) {
-                var binAhead = clamp(Math.floor(((s + 1) * 0.5) * M), 0, M - 1);
-                var avail = load[binAhead];
+                var binFA = clamp(((s + 1) * 0.5) * (M - 1), 0, M - 1);
+                var ba0 = Math.floor(binFA);
+                var ba1 = Math.min(M - 1, ba0 + 1);
+                var fa = binFA - ba0;
+                var avail = load[ba0] * (1 - fa) + load[ba1] * fa;
                 if (avail > 0.02) {
-                  var reach = clamp(0.025 + Math.sqrt(avail) * 0.028, 0.025, 0.14);
+                  var reach = clamp(0.012 + Math.sqrt(avail) * 0.006, 0.012, 0.030);
                   if (fwdSigned < reach) {
-                    var trickle = Math.min(-hAhead * 0.32, avail * 0.065);
+                    var edgeWeight = 1.0 - fwdSigned / reach;
+                    var trickle = Math.min(-hAhead * 0.22, avail * 0.045 * edgeWeight);
                     this.baseH[idx] = hAhead + trickle;
-                    load[binAhead] -= trickle;
+                    var ta0 = Math.min(load[ba0], trickle * (1 - fa));
+                    var ta1 = Math.min(load[ba1], trickle * fa);
+                    load[ba0] -= ta0;
+                    load[ba1] -= ta1;
                   }
                 }
               }
@@ -738,9 +772,9 @@
         }
       }
       // 3. Natural under-blade bedding / ironing so excess sand flattens out smoothly
-      var hasPits = this.depressionVolume > 12.0;
-      var decay = hasPits ? Math.exp(-0.042 * stepAngle) : Math.exp(-0.26 * stepAngle);
-      var floorDrain = (hasPits ? 0.05 : 0.52) * stepAngle;
+      var hasPits = this.depressionVolume > 2.0;
+      var decay = hasPits ? Math.exp(-0.042 * stepAngle) : Math.exp(-0.28 * stepAngle);
+      var floorDrain = (hasPits ? 0.04 : 0.56) * stepAngle;
       for (var k = 0; k < M; k++) {
         var nextLoad = loadNext[k] * decay - floorDrain;
         load[k] = nextLoad > 0.002 ? clamp(nextLoad, 0, 72.0) : 0;
@@ -781,11 +815,11 @@
       if (sp.phase >= 1) {
         sp.state = 'pouring';
         sp.phase = 0;
-        sp.pourDuration = this.depressionVolume < 160 ? 0.36 : 0.58;
+        sp.pourDuration = this.depressionVolume < 160 ? 0.34 : 0.50;
       }
     } else if (sp.state === 'pouring') {
-      sp.phase += dt / (sp.pourDuration || 0.58);
-      this.pourSand(sp.u, sp.v, dt, 0.165, 2.85);
+      sp.phase += dt / (sp.pourDuration || 0.50);
+      this.pourSand(sp.u, sp.v, dt, 0.16, 1.85);
       if (sp.phase >= 1) {
         sp.state = 'leaving';
         sp.phase = 0;
@@ -795,7 +829,7 @@
       if (sp.phase >= 1) {
         sp.state = 'idle';
         sp.phase = 0;
-        sp.timer = 0.85 + Math.random() * 0.55;
+        sp.timer = 1.1 + Math.random() * 0.7;
       }
     }
   };
@@ -842,8 +876,8 @@
     if (bestScore <= 1.2) return null;
 
     var targetR = clamp(0.13 + ((bestBand + 0.5) / 8) * 0.79 + (Math.random() - 0.5) * 0.06, 0.17, 0.78);
-    // Drop slightly ahead of the blade's upcoming sweep on either half, biased toward lower-right / center like video
-    var aheadOffset = 0.55 + Math.random() * 0.45;
+    // Drop well ahead of the blade's upcoming sweep so the spoon finishes pouring before the blade arrives
+    var aheadOffset = 1.35 + Math.random() * 0.55;
     var dropAngle = this.bladeAngle - aheadOffset;
     var u = Math.cos(dropAngle) * targetR;
     var v = Math.sin(dropAngle) * targetR;

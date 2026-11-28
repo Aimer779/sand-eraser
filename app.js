@@ -131,7 +131,7 @@
 
     var sim = new NS.SandSimulation({
       gridSize: 320,
-      bladeBins: 280,
+      bladeBins: 360,
       onSmoothed: function () {
         showWhisper('沙面已归平', true, 2800);
         audio.triggerSmoothedChime();
