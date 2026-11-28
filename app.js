@@ -11,6 +11,9 @@
     var whisperEl = document.getElementById('status-whisper');
 
     var btnAutoSpoon = document.getElementById('btn-auto-spoon');
+    var btnMusic = document.getElementById('btn-music');
+    var iconMusicOn = document.getElementById('icon-music-on');
+    var iconMusicOff = document.getElementById('icon-music-off');
     var btnAudio = document.getElementById('btn-audio');
     var iconAudioOn = document.getElementById('icon-audio-on');
     var iconAudioOff = document.getElementById('icon-audio-off');
@@ -338,6 +341,21 @@
       setAutoSpoon(!sim.autoSpoonEnabled);
     });
 
+    function toggleMusic() {
+      var next = !audio.musicEnabled;
+      audio.setMusicEnabled(next);
+      if (btnMusic) btnMusic.setAttribute('aria-pressed', next ? 'true' : 'false');
+      if (iconMusicOn) iconMusicOn.classList.toggle('hidden', !next);
+      if (iconMusicOff) iconMusicOff.classList.toggle('hidden', next);
+    }
+
+    if (btnMusic) {
+      btnMusic.addEventListener('click', function () {
+        audio.unlock();
+        toggleMusic();
+      });
+    }
+
     btnAudio.addEventListener('click', function () {
       audio.unlock();
       var next = !audio.enabled;
@@ -435,6 +453,10 @@
       } else if (e.key === 't' || e.key === 'T') {
         e.preventDefault();
         setDrawerOpen(!imprintDrawer.classList.contains('is-open'));
+      } else if (e.key === 'm' || e.key === 'M') {
+        e.preventDefault();
+        audio.unlock();
+        toggleMusic();
       } else if (e.key === 'Escape') {
         hideTooltip();
         setDrawerOpen(false);
@@ -444,6 +466,10 @@
     window.addEventListener('resize', function () {
       hideTooltip();
       renderer.resize();
+    });
+
+    document.addEventListener('visibilitychange', function () {
+      audio.setVisibilityPaused(document.hidden);
     });
 
     // Custom tooltip controller (replaces native browser title popups)

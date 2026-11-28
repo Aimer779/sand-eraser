@@ -428,7 +428,8 @@ body {
   color: #9e9588;
 }
 
-#btn-audio[aria-pressed="false"] {
+#btn-audio[aria-pressed="false"],
+#btn-music[aria-pressed="false"] {
   opacity: 0.5;
 }
 
