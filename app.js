@@ -249,9 +249,6 @@
 
     stageEl.addEventListener('pointerleave', function () {
       renderer.pointer.active = false;
-      if (!pointerState.down) {
-        appEl.classList.remove('is-interacting');
-      }
     });
 
     stageEl.addEventListener('pointerdown', function (e) {
@@ -277,7 +274,6 @@
       renderer.pointer.down = true;
       renderer.pointer.u = pt.u;
       renderer.pointer.v = pt.v;
-      appEl.classList.add('is-interacting');
 
       if (currentTool === 'spoon') {
         sim.pourSand(pt.u, pt.v, 0.032, 0.165, 2.4);
@@ -321,7 +317,6 @@
       pointerState.down = false;
       pointerState.pointerId = null;
       renderer.pointer.down = false;
-      appEl.classList.remove('is-interacting');
     }
 
     stageEl.addEventListener('pointerup', endPointer);
