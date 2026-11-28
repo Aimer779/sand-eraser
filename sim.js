@@ -87,6 +87,7 @@
     this._stampCtx = null;
     this._stampTempA = new Float32Array(N * N);
     this._stampTempB = new Float32Array(N * N);
+    this._carveWeights = new Float32Array(N * N);
 
     this._initGridCoords();
     this.applyPreset('sad');
@@ -291,9 +292,10 @@
 
   SandSimulation.prototype.carveStroke = function (u0, v0, u1, v1, radius, strength) {
     radius = radius || 0.068;
-    strength = strength || 0.42;
+    strength = strength || 0.34;
     var N = this.N;
-    var outerR = radius * 1.65;
+    var outerR = radius * 2.2;
+    var rimStart = radius * 0.90;
 
     var minU = Math.min(u0, u1) - outerR;
     var maxU = Math.max(u0, u1) + outerR;
@@ -308,12 +310,22 @@
     var du = u1 - u0;
     var dv = v1 - v0;
     var segLenSq = du * du + dv * dv;
+    var segLen = Math.sqrt(segLenSq);
+    var hasDir = segLen > 0.004;
+    var dirU = hasDir ? du / segLen : 0;
+    var dirV = hasDir ? dv / segLen : 0;
 
+    var weights = this._carveWeights;
+    var displacedVol = 0;
+    var weightSum = 0;
+
+    // Pass 1: Excavate dry-sand trough and measure displaced sand volume & berm weights
     for (var y = y0; y <= y1; y++) {
       var v = this.vCoord[y];
       var row = y * N;
       for (var x = x0; x <= x1; x++) {
         var idx = row + x;
+        weights[idx] = 0;
         if (!this.insideMask[idx]) continue;
         var rCenter = this.radiusGrid[idx];
         if (rCenter < this.hubClearRadius + 0.01 || rCenter > 0.985) continue;
@@ -322,26 +334,64 @@
         var t = segLenSq > 1e-7 ? clamp(((u - u0) * du + (v - v0) * dv) / segLenSq, 0, 1) : 0;
         var cx = u0 + du * t;
         var cy = v0 + dv * t;
-        var dist = Math.hypot(u - cx, v - cy);
+        var dx = u - cx;
+        var dy = v - cy;
+        var dist = Math.hypot(dx, dy);
 
         if (dist < radius) {
-          var k = smoothstep(radius, 0, dist);
-          var targetDepth = -0.84;
-          var next = this.baseH[idx] - k * strength;
+          var k = Math.pow(smoothstep(radius, 0, dist), 0.72);
+          var prevH = this.baseH[idx];
+          var targetDepth = -0.68;
+          var next = prevH - k * strength;
           if (next < targetDepth) {
-            next = targetDepth + (next - targetDepth) * 0.25;
+            next = targetDepth + (next - targetDepth) * 0.22;
           }
-          this.baseH[idx] = clamp(next, -0.92, 1.2);
+          var newH = clamp(next, -0.78, 1.05);
+          if (newH < prevH) {
+            displacedVol += prevH - newH;
+          }
+          this.baseH[idx] = newH;
           this.grooveMask[idx] *= 1 - 0.85 * k;
-        } else if (dist < outerR) {
-          // Displaced sand lip around carved groove
-          var rimT = (dist - radius) / (outerR - radius);
-          var rim = Math.sin(rimT * Math.PI) * 0.065 * strength;
-          this.baseH[idx] = clamp(this.baseH[idx] + rim, -0.92, 1.2);
-          this.grooveMask[idx] *= 0.92;
+        }
+        if (dist >= rimStart && dist < outerR) {
+          var rimT = (dist - rimStart) / (outerR - rimStart);
+          var w = Math.pow(Math.sin(rimT * Math.PI), 1.35);
+          if (hasDir) {
+            var fwdDot = clamp((dx * dirU + dy * dirV) / outerR, -1, 1);
+            // Attenuate trailing wake behind stroke start while emphasizing flanks & plow nose
+            if (t <= 0.001 && fwdDot < 0) {
+              w *= Math.max(0.25, 1.0 + fwdDot * 0.85);
+            } else {
+              w *= 0.80 + 0.45 * Math.max(0, fwdDot);
+            }
+          }
+          if (w > 0.001) {
+            weights[idx] = w;
+            weightSum += w;
+          }
         }
       }
     }
+
+    // Pass 2: Deposit excavated sand onto lateral flanking berms & leading plow nose
+    if (displacedVol > 0.001 && weightSum > 0.001) {
+      var scaleDeposit = (displacedVol * 0.80) / weightSum;
+      for (var y2 = y0; y2 <= y1; y2++) {
+        var row2 = y2 * N;
+        for (var x2 = x0; x2 <= x1; x2++) {
+          var idx2 = row2 + x2;
+          var w2 = weights[idx2];
+          if (w2 <= 0) continue;
+          var curH = this.baseH[idx2];
+          var headroom = curH > 0 ? clamp(1.0 - curH / 0.46, 0.12, 1.0) : 1.0;
+          var add = w2 * scaleDeposit * headroom;
+          this.baseH[idx2] = clamp(curH + add, -0.82, 0.52);
+          this.grooveMask[idx2] *= 1 - 0.78 * Math.min(1, w2 * 1.4);
+          weights[idx2] = 0;
+        }
+      }
+    }
+
     this.smoothedNotified = false;
   };
 

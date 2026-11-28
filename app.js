@@ -284,7 +284,7 @@
         renderer.spawnPourGrains(pt.u, pt.v, 4);
         audio.triggerPourPulse();
       } else {
-        sim.carveStroke(pt.u, pt.v, pt.u, pt.v, 0.068, 0.30);
+        sim.carveStroke(pt.u, pt.v, pt.u, pt.v, 0.068, 0.34);
         audio.triggerCarvePulse(0.05);
       }
     });
@@ -311,7 +311,7 @@
         }
       } else {
         var dist = Math.hypot(pt.u - prevU, pt.v - prevV);
-        sim.carveStroke(prevU, prevV, pt.u, pt.v, 0.068, 0.30);
+        sim.carveStroke(prevU, prevV, pt.u, pt.v, 0.068, 0.34);
         audio.triggerCarvePulse(dist);
       }
     });
