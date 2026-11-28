@@ -140,7 +140,7 @@
 
     var renderer = new NS.SandRenderer(webglCanvas, overlayCanvas, sim);
 
-    var currentTool = 'carve';
+    var currentTool = 'spoon';
     var lastImprint = { type: 'preset', value: 'laugh', label: '大笑' };
     var speedOptions = [0.5, 1.0, 2.0];
     var speedIdx = 1;

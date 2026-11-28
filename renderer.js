@@ -334,7 +334,7 @@
     this.overlayCtx = overlayCanvas.getContext('2d');
 
     this.grains = [];
-    this.pointer = { active: false, u: 0, v: 0, tool: 'carve', down: false };
+    this.pointer = { active: false, u: 0, v: 0, tool: 'spoon', down: false };
 
     this._initGL();
     this.resize();
