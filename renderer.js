@@ -180,8 +180,8 @@
     aoSum += sampleH(p + vec2( aoR * 0.7, -aoR * 0.7));
     aoSum += sampleH(p + vec2(-aoR * 0.7, -aoR * 0.7));
     float avgLocalH = aoSum * 0.125;
-    float relH = min(0.0, h - avgLocalH) * 1.45 + max(0.0, h) * 0.32 + min(0.0, h) * 0.42;
-    float cavityAO = clamp(0.94 + relH, 0.22, 1.12);
+    float relH = min(0.0, h - avgLocalH) * 1.45 + max(0.0, h) * 0.44 + min(0.0, h) * 0.42;
+    float cavityAO = clamp(0.94 + relH, 0.22, 1.15);
 
     // Authentic 360-degree LED rim radial falloff (luminous outer perimeter -> moodier center)
     float radialLight = mix(0.68, 1.12, pow(smoothstep(0.08, 0.985, r), 1.45));

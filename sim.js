@@ -12,6 +12,11 @@
     return t * t * (3 - 2 * t);
   }
 
+  function smoothMax(a, b, k) {
+    var h = clamp(0.5 + 0.5 * (a - b) / k, 0, 1);
+    return b + (a - b) * h + k * h * (1 - h);
+  }
+
   function hash2(x, y) {
     var h = Math.sin(x * 127.1 + y * 311.7) * 43758.5453123;
     return h - Math.floor(h);
@@ -45,6 +50,8 @@
     this.radiusGrid = new Float32Array(N * N);
     this.bladeLoad = new Float32Array(M);
     this.bladeLoadNext = new Float32Array(M);
+    this.bladeLoadSmooth = new Float32Array(M);
+    this.bladeLoadTmp = new Float32Array(M);
 
     // Match 0:00 of the reference video (~1 o'clock to 7 o'clock)
     this.bladeAngle = -1.24;
@@ -172,10 +179,10 @@
           h = -pit + micro * (1 - clamp(pit * 1.4, 0, 1));
 
           // Fresh spoon mound near center-right just like frame 0:00 of video
-          var dScoop = Math.hypot(u - 0.22, v - 0.14) / 0.175;
+          var dScoop = Math.hypot(u - 0.22, v - 0.14) / 0.185;
           if (dScoop < 1.0 && r > this.hubClearRadius) {
             var mound = smoothstep(1.0, 0.0, dScoop);
-            h += mound * 0.72;
+            h += Math.pow(mound, 1.35) * 0.48;
           }
 
           if (pit > 0.06 || dScoop < 1.0) groove = 0.08;
@@ -344,9 +351,11 @@
         var dist = Math.hypot(uc - u, vc - v);
         if (dist < radius) {
           var profile = smoothstep(radius, 0, dist);
-          var grainJitter = 0.85 + 0.30 * hash2(x + dt * 31.7, y - dt * 17.3);
-          var add = Math.pow(profile, 1.35) * amount * grainJitter;
-          this.baseH[idx] = clamp(this.baseH[idx] + add, -0.92, 1.35);
+          var grainJitter = 0.90 + 0.20 * hash2(x + dt * 31.7, y - dt * 17.3);
+          var curH = this.baseH[idx];
+          var headroom = curH > 0 ? clamp(1.0 - curH / 0.76, 0.10, 1.0) : 1.0;
+          var add = Math.pow(profile, 1.45) * amount * grainJitter * headroom;
+          this.baseH[idx] = clamp(curH + add, -0.92, 0.85);
           this.grooveMask[idx] *= 1 - 0.7 * profile;
         }
       }
@@ -552,6 +561,11 @@
     var mask = this.insideMask;
     d.fill(0);
 
+    // 8-neighbor isotropic angle-of-repose slumping (prevents diamond pyramid faceting on mounds)
+    var rateOrtho = rate * 0.68;
+    var rateDiag = rate * 0.34;
+    var talusDiag = talus * 1.4142;
+
     for (var y = 0; y < N; y++) {
       var row = y * N;
       for (var x = 0; x < N; x++) {
@@ -563,7 +577,7 @@
           var dhx = h[idx + 1] - h0;
           var ax = dhx < 0 ? -dhx : dhx;
           if (ax > talus) {
-            var fx = (ax - talus) * rate * (dhx > 0 ? 1 : -1);
+            var fx = (ax - talus) * rateOrtho * (dhx > 0 ? 1 : -1);
             d[idx] += fx;
             d[idx + 1] -= fx;
           }
@@ -572,9 +586,27 @@
           var dhy = h[idx + N] - h0;
           var ay = dhy < 0 ? -dhy : dhy;
           if (ay > talus) {
-            var fy = (ay - talus) * rate * (dhy > 0 ? 1 : -1);
+            var fy = (ay - talus) * rateOrtho * (dhy > 0 ? 1 : -1);
             d[idx] += fy;
             d[idx + N] -= fy;
+          }
+        }
+        if (x + 1 < N && y + 1 < N && mask[idx + N + 1]) {
+          var dh1 = h[idx + N + 1] - h0;
+          var a1 = dh1 < 0 ? -dh1 : dh1;
+          if (a1 > talusDiag) {
+            var f1 = (a1 - talusDiag) * rateDiag * (dh1 > 0 ? 1 : -1);
+            d[idx] += f1;
+            d[idx + N + 1] -= f1;
+          }
+        }
+        if (x - 1 >= 0 && y + 1 < N && mask[idx + N - 1]) {
+          var dh2 = h[idx + N - 1] - h0;
+          var a2 = dh2 < 0 ? -dh2 : dh2;
+          if (a2 > talusDiag) {
+            var f2 = (a2 - talusDiag) * rateDiag * (dh2 > 0 ? 1 : -1);
+            d[idx] += f2;
+            d[idx + N - 1] -= f2;
           }
         }
       }
@@ -582,7 +614,21 @@
 
     for (var i = 0; i < N * N; i++) {
       if (mask[i]) {
-        h[i] = clamp(h[i] + d[i], -0.95, 1.25);
+        h[i] = clamp(h[i] + d[i], -0.95, 0.88);
+      }
+    }
+
+    // Gentle crest rounding exclusively on positive mounds so peaks stay pillowy (never pointed cones)
+    for (var y2 = 1; y2 < N - 1; y2++) {
+      var r2 = y2 * N;
+      for (var x2 = 1; x2 < N - 1; x2++) {
+        var k = r2 + x2;
+        if (!mask[k] || h[k] <= 0.025) continue;
+        if (!mask[k - 1] || !mask[k + 1] || !mask[k - N] || !mask[k + N]) continue;
+        var avg4 = (h[k - 1] + h[k + 1] + h[k - N] + h[k + N]) * 0.25;
+        if (avg4 > 0.0 && h[k] > avg4) {
+          h[k] -= (h[k] - avg4) * 0.06;
+        }
       }
     }
   };
@@ -642,17 +688,17 @@
             }
             this.grooveMask[idx] = Math.min(1.0, this.grooveMask[idx] + 0.88);
           } else {
-            // Leading bow-wave toe trickles sand into deep depressions slightly ahead of the blade
+            // Leading bow-wave toe trickles sand into deep depressions ahead of the blade
             var fwdSigned = s >= 0 ? fwd1 : -fwd1;
-            if (fwdSigned > 0 && fwdSigned < 0.068) {
+            if (fwdSigned > 0 && fwdSigned < 0.14) {
               var hAhead = this.baseH[idx];
               if (hAhead < -0.012) {
                 var binAhead = clamp(Math.floor(((s + 1) * 0.5) * M), 0, M - 1);
                 var avail = load[binAhead];
                 if (avail > 0.02) {
-                  var reach = 0.018 + Math.min(0.05, avail * 0.0018);
+                  var reach = clamp(0.025 + Math.sqrt(avail) * 0.028, 0.025, 0.14);
                   if (fwdSigned < reach) {
-                    var trickle = Math.min(-hAhead * 0.42, avail * 0.085);
+                    var trickle = Math.min(-hAhead * 0.32, avail * 0.065);
                     this.baseH[idx] = hAhead + trickle;
                     load[binAhead] -= trickle;
                   }
@@ -663,7 +709,7 @@
         }
       }
 
-      // 2. Radial lateral spreading of carried sand ridge along blade
+      // 2. Radial lateral spreading with subtle outward centrifugal drift along blade
       loadNext.set(load);
       for (var b = 1; b < M - 1; b++) {
         if (b >= hubBinLo && b <= hubBinHi) {
@@ -672,15 +718,17 @@
         }
         var cur = load[b];
         if (cur <= 0.001) continue;
-        // Higher mounds spread wider radially
-        var diffRate = clamp(0.09 + cur * 0.007, 0.09, 0.32);
+        // Higher mounds spread wider radially, elongating into a crescent sand ribbon
+        var diffRate = clamp(0.15 + cur * 0.011, 0.15, 0.42);
         var share = cur * diffRate;
         var canLeft = !(b - 1 >= hubBinLo && b - 1 <= hubBinHi) && b > 2;
         var canRight = !(b + 1 >= hubBinLo && b + 1 <= hubBinHi) && b < M - 3;
+        var wLeft = b > hubBinHi ? 0.465 : 0.535;
+        var wRight = 1.0 - wLeft;
         if (canLeft && canRight) {
           loadNext[b] -= share;
-          loadNext[b - 1] += share * 0.5;
-          loadNext[b + 1] += share * 0.5;
+          loadNext[b - 1] += share * wLeft;
+          loadNext[b + 1] += share * wRight;
         } else if (canLeft) {
           loadNext[b] -= share * 0.5;
           loadNext[b - 1] += share * 0.5;
@@ -803,10 +851,29 @@
     var M = this.M;
     this.renderH.set(this.baseH);
 
+    // 3-pass smoothing on bladeLoad for a silky, stair-step-free crescent ribbon
+    var smooth = this.bladeLoadSmooth;
+    var tmp = this.bladeLoadTmp;
+    var hubBinLo = Math.floor(((-this.hubClearRadius + 1) * 0.5) * M);
+    var hubBinHi = Math.ceil(((this.hubClearRadius + 1) * 0.5) * M);
+    smooth.set(this.bladeLoad);
+    for (var pass = 0; pass < 3; pass++) {
+      tmp[0] = 0;
+      tmp[M - 1] = 0;
+      for (var b = 1; b < M - 1; b++) {
+        if (b >= hubBinLo && b <= hubBinHi) {
+          tmp[b] = 0;
+        } else {
+          tmp[b] = smooth[b - 1] * 0.25 + smooth[b] * 0.5 + smooth[b + 1] * 0.25;
+        }
+      }
+      smooth.set(tmp);
+    }
+
     var cosA = Math.cos(this.bladeAngle);
     var sinA = Math.sin(this.bladeAngle);
 
-    // Project carried bladeLoad as organic curved crescent bow-wave ahead of blade
+    // Project carried bladeLoad as broad pillowy crescent bow-wave with curved slip-face
     for (var y = 0; y < N; y++) {
       var v = this.vCoord[y];
       var row = y * N;
@@ -820,29 +887,30 @@
         var s = u * cosA + v * sinA;
         var fwd = u * sinA - v * cosA;
         var fwdSigned = s >= 0 ? fwd : -fwd;
-        if (fwdSigned <= 0.002 || fwdSigned >= 0.16) continue;
+        if (fwdSigned <= 0.002 || fwdSigned >= 0.23) continue;
 
         var binF = ((s + 1) * 0.5) * M;
         var b0 = clamp(Math.floor(binF), 0, M - 1);
         var b1 = clamp(b0 + 1, 0, M - 1);
-        var bm = clamp(b0 - 1, 0, M - 1);
-        var bp = clamp(b1 + 1, 0, M - 1);
         var frac = binF - b0;
-        var loadCenter = this.bladeLoad[b0] * (1 - frac) + this.bladeLoad[b1] * frac;
-        var load = this.bladeLoad[bm] * 0.2 + loadCenter * 0.6 + this.bladeLoad[bp] * 0.2;
+        var load = smooth[b0] * (1 - frac) + smooth[b1] * frac;
         if (load < 0.008) continue;
 
-        var ridgeWidth = clamp(0.022 + Math.sqrt(load) * 0.017, 0.022, 0.145);
+        var wobble = 1.0 + 0.045 * Math.sin(s * 14.0 + this.bladeAngle * 1.6) + 0.025 * Math.cos(s * 23.0 - this.bladeAngle * 0.9);
+        var ridgeWidth = clamp((0.024 + Math.pow(load, 0.52) * 0.030) * wobble, 0.024, 0.215);
         if (fwdSigned >= ridgeWidth) continue;
 
         var t = fwdSigned / ridgeWidth;
-        var profile = Math.pow(1 - t, 1.35) * smoothstep(0.0, 0.14, t);
-        var ridgeH = Math.min(0.62, Math.sqrt(load) * 0.125) * profile;
+        var frontSlip = Math.pow(clamp(1.0 - Math.pow(t, 2.5), 0.0, 1.0), 0.55);
+        var bladeLip = smoothstep(0.0, 0.075, t);
+        var endFade = smoothstep(this.hubClearRadius, this.hubClearRadius + 0.065, r) * smoothstep(0.992, 0.945, r);
+        var profile = frontSlip * bladeLip * endFade;
+        var ridgeH = Math.min(0.42, Math.pow(load, 0.48) * 0.092) * profile;
 
-        // Smoothly merge carried crescent ridge over any unshaved positive mound
+        // C1-smooth merge over any unshaved positive mound (eliminates fold creases)
         var base = this.renderH[idx];
-        var nextH = base > 0 ? Math.max(base, ridgeH) + Math.min(base, ridgeH) * 0.28 : base + ridgeH;
-        this.renderH[idx] = clamp(nextH, -0.95, 1.3);
+        var nextH = base > 0 ? smoothMax(base, ridgeH, 0.14) : base + ridgeH;
+        this.renderH[idx] = clamp(nextH, -0.95, 1.05);
       }
     }
   };
@@ -853,6 +921,10 @@
     for (var i = 0; i < N * N; i++) {
       var h = this.renderH[i];
       var g = this.grooveMask[i];
+      var ridgeDiff = h - this.baseH[i];
+      if (ridgeDiff > 0.012) {
+        g *= clamp(1.0 - ridgeDiff * 6.0, 0.0, 1.0);
+      }
       this.packedRG[i * 2] = h;
       this.packedRG[i * 2 + 1] = g;
       if (this.insideMask[i] && this.baseH[i] < -0.025) {
@@ -883,7 +955,7 @@
     this._updateActiveStamp(dt);
     this._updateAutoSpoon(dt);
     this._stepBlade(dt);
-    this._slumpPass(0.24, 0.043);
+    this._slumpPass(0.24, 0.048);
     this._composeRenderHeight();
     this._measureAndPack();
   };
