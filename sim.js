@@ -1,0 +1,892 @@
+(function (global) {
+  'use strict';
+
+  var NS = (global.SandEraser = global.SandEraser || {});
+
+  function clamp(val, min, max) {
+    return val < min ? min : val > max ? max : val;
+  }
+
+  function smoothstep(edge0, edge1, x) {
+    var t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
+    return t * t * (3 - 2 * t);
+  }
+
+  function hash2(x, y) {
+    var h = Math.sin(x * 127.1 + y * 311.7) * 43758.5453123;
+    return h - Math.floor(h);
+  }
+
+  /**
+   * 320x320 heightfield sand simulation with mass-conserving blade transport,
+   * radial bow-wave diffusion, and angle-of-repose slumping.
+   * Normalized tray coordinates: (u, v) in [-1, 1]^2, +u right, +v down.
+   */
+  function SandSimulation(options) {
+    options = options || {};
+    this.N = options.gridSize || 320;
+    this.M = options.bladeBins || 280;
+    var N = this.N;
+    var M = this.M;
+
+    this.hubHalf = 0.068;
+    this.hubClearRadius = 0.078;
+    this.sandRadius = 1.0;
+
+    this.baseH = new Float32Array(N * N);
+    this.renderH = new Float32Array(N * N);
+    this.grooveMask = new Float32Array(N * N);
+    this.packedRG = new Float32Array(N * N * 2);
+    this.delta = new Float32Array(N * N);
+    this.insideMask = new Uint8Array(N * N);
+
+    this.uCoord = new Float32Array(N);
+    this.vCoord = new Float32Array(N);
+    this.radiusGrid = new Float32Array(N * N);
+    this.bladeLoad = new Float32Array(M);
+    this.bladeLoadNext = new Float32Array(M);
+
+    // Match 0:00 of the reference video (~1 o'clock to 7 o'clock)
+    this.bladeAngle = -1.24;
+    this.angularSpeed = 1.01; // rad/s (~6.22s/rev, counterclockwise = angle decreases)
+    this.speedMultiplier = 1.0;
+    this.paused = false;
+
+    this.depressionVolume = 0;
+    this.totalBladeLoad = 0;
+    this.hadSignificantDepression = false;
+    this.smoothedNotified = false;
+    this.onSmoothed = typeof options.onSmoothed === 'function' ? options.onSmoothed : null;
+
+    this.activeStamp = null;
+    this.autoSpoonEnabled = false;
+    this.autoSpoon = {
+      timer: 1.8,
+      state: 'idle', // 'idle' | 'entering' | 'pouring' | 'leaving'
+      phase: 0,
+      u: 0.22,
+      v: 0.16,
+      amountRemaining: 0
+    };
+
+    this._stampCanvas = null;
+    this._stampCtx = null;
+    this._stampTempA = new Float32Array(N * N);
+    this._stampTempB = new Float32Array(N * N);
+
+    this._initGridCoords();
+    this.applyPreset('sad');
+  }
+
+  SandSimulation.prototype._initGridCoords = function () {
+    var N = this.N;
+    for (var i = 0; i < N; i++) {
+      var c = ((i + 0.5) / N) * 2 - 1;
+      this.uCoord[i] = c;
+      this.vCoord[i] = c;
+    }
+    for (var y = 0; y < N; y++) {
+      var v = this.vCoord[y];
+      var row = y * N;
+      for (var x = 0; x < N; x++) {
+        var u = this.uCoord[x];
+        var r = Math.hypot(u, v);
+        this.radiusGrid[row + x] = r;
+        this.insideMask[row + x] = r <= 1.002 ? 1 : 0;
+      }
+    }
+  };
+
+  SandSimulation.prototype._binFromS = function (s) {
+    var b = Math.floor(((s + 1) * 0.5) * this.M);
+    return clamp(b, 0, this.M - 1);
+  };
+
+  SandSimulation.prototype.clearBladeLoad = function () {
+    this.bladeLoad.fill(0);
+    this.bladeLoadNext.fill(0);
+    this.totalBladeLoad = 0;
+  };
+
+  SandSimulation.prototype.applyPreset = function (name) {
+    var N = this.N;
+    this.clearBladeLoad();
+    this.activeStamp = null;
+    this.smoothedNotified = false;
+    this.hadSignificantDepression = false;
+
+    for (var y = 0; y < N; y++) {
+      var v = this.vCoord[y];
+      var row = y * N;
+      for (var x = 0; x < N; x++) {
+        var idx = row + x;
+        if (!this.insideMask[idx]) {
+          this.baseH[idx] = 0;
+          this.grooveMask[idx] = 0;
+          continue;
+        }
+        var u = this.uCoord[x];
+        var r = this.radiusGrid[idx];
+        var h = 0;
+        var groove = 0.85;
+
+        if (name === 'sad') {
+          // Video opening frame: two vertical oval depressions + downward frown arc + initial sand scoop
+          var dxL = (u + 0.24) / 0.105;
+          var dyL = (v + 0.24) / 0.148;
+          var dEyeL = Math.hypot(dxL, dyL);
+
+          var dxR = (u - 0.27) / 0.102;
+          var dyR = (v + 0.21) / 0.145;
+          var dEyeR = Math.hypot(dxR, dyR);
+
+          // Smooth downward-curving frown crescent matching 0:00 of the video
+          var fCx = 0.0;
+          var fCy = 0.78;
+          var fRad = 0.45;
+          var ang = Math.atan2(v - fCy, u - fCx); // up is -PI/2
+          var maxSpan = 0.68;
+          var angClamped = clamp(ang, -Math.PI * 0.5 - maxSpan, -Math.PI * 0.5 + maxSpan);
+          var fx = fCx + Math.cos(angClamped) * fRad;
+          var fy = fCy + Math.sin(angClamped) * fRad;
+          var tFrown = clamp(Math.abs(angClamped + Math.PI * 0.5) / maxSpan, 0, 1);
+          var halfThick = 0.082 * (1 - 0.52 * tFrown * tFrown);
+          var dFrown = Math.hypot(u - fx, v - fy) / halfThick;
+
+          var pit = 0;
+          if (dEyeL < 1.15) {
+            var pL = smoothstep(1.02, 0.0, dEyeL);
+            pit = Math.max(pit, pL * 0.56);
+          }
+          if (dEyeR < 1.15) {
+            var pR = smoothstep(1.02, 0.0, dEyeR);
+            pit = Math.max(pit, pR * 0.54);
+          }
+          if (dFrown < 1.15) {
+            var pF = smoothstep(1.04, 0.0, dFrown);
+            pit = Math.max(pit, pF * 0.50);
+          }
+
+          // Subtle natural micro variation on flat sand
+          var micro = (hash2(x, y) - 0.5) * 0.008;
+          h = -pit + micro * (1 - clamp(pit * 1.4, 0, 1));
+
+          // Fresh spoon mound near center-right just like frame 0:00 of video
+          var dScoop = Math.hypot(u - 0.22, v - 0.14) / 0.175;
+          if (dScoop < 1.0 && r > this.hubClearRadius) {
+            var mound = smoothstep(1.0, 0.0, dScoop);
+            h += mound * 0.72;
+          }
+
+          if (pit > 0.06 || dScoop < 1.0) groove = 0.08;
+        } else if (name === 'smile') {
+          var sEyeL = Math.hypot((u + 0.25) / 0.085, (v + 0.25) / 0.115);
+          var sEyeR = Math.hypot((u - 0.25) / 0.085, (v + 0.25) / 0.115);
+          var sCy = 0.02;
+          var sRad = 0.42;
+          var sAng = Math.atan2(v - sCy, u);
+          var sClamped = clamp(sAng, Math.PI * 0.5 - 0.92, Math.PI * 0.5 + 0.92);
+          var sx = Math.cos(sClamped) * sRad;
+          var sy = sCy + Math.sin(sClamped) * sRad;
+          var st = clamp(Math.abs(sClamped - Math.PI * 0.5) / 0.92, 0, 1);
+          var sThick = 0.075 * (1 - 0.35 * st * st);
+          var dSmile = Math.hypot(u - sx, v - sy) / sThick;
+
+          var sPit = 0;
+          if (sEyeL < 1.05) sPit = Math.max(sPit, smoothstep(1.02, 0.0, sEyeL) * 0.72);
+          if (sEyeR < 1.05) sPit = Math.max(sPit, smoothstep(1.02, 0.0, sEyeR) * 0.72);
+          if (dSmile < 1.05) sPit = Math.max(sPit, smoothstep(1.02, 0.0, dSmile) * 0.68);
+          h = -sPit + (hash2(x, y) - 0.5) * 0.006;
+          if (sPit > 0.05) groove = 0.08;
+        } else if (name === 'wave') {
+          if (r > 0.14 && r < 0.92) {
+            var waveVal = Math.sin(r * 24.0 + u * 2.2) * 0.5 + 0.5;
+            var env = smoothstep(0.14, 0.28, r) * smoothstep(0.94, 0.78, r);
+            h = -Math.pow(waveVal, 1.5) * 0.48 * env;
+            groove = 0.25;
+          }
+        } else if (name === 'rain') {
+          if (r > 0.15 && r < 0.88) {
+            // Slanted fine rain-streak depressions across the tray
+            var rx = u * 0.88 + v * 0.47;
+            var ry = -u * 0.47 + v * 0.88;
+            var lane = Math.round(rx * 11.5);
+            var laneDist = Math.abs(rx * 11.5 - lane);
+            var segOffset = hash2(lane + 13, 7) * 1.4;
+            var segWave = Math.sin((ry * 4.2 + segOffset) * Math.PI);
+            var dropMask = smoothstep(0.36, 0.04, laneDist) * smoothstep(0.15, 0.65, segWave);
+            var rainEnv = smoothstep(0.15, 0.26, r) * smoothstep(0.88, 0.72, r);
+            h = -dropMask * rainEnv * 0.44 + (hash2(x, y) - 0.5) * 0.005;
+            if (dropMask * rainEnv > 0.08) groove = 0.14;
+          }
+        } else if (name === 'spiral') {
+          if (r > 0.16 && r < 0.88) {
+            // Broken concentric tree-ring / time arcs
+            var angS = Math.atan2(v, u);
+            var ringPos = r * 8.5;
+            var ringIdx = Math.round(ringPos);
+            var ringDist = Math.abs(ringPos - ringIdx);
+            var gapMask = smoothstep(-0.15, 0.28, Math.sin(angS * 2.0 + ringIdx * 1.7));
+            var arcMask = smoothstep(0.34, 0.04, ringDist) * gapMask;
+            var arcEnv = smoothstep(0.16, 0.24, r) * smoothstep(0.88, 0.74, r);
+            h = -arcMask * arcEnv * 0.46 + (hash2(x, y) - 0.5) * 0.005;
+            if (arcMask * arcEnv > 0.08) groove = 0.14;
+          }
+        } else {
+          // 'flat'
+          h = (hash2(x, y) - 0.5) * 0.004;
+          groove = 0.95;
+        }
+
+        // Keep central hub clear
+        if (r < this.hubClearRadius + 0.015) {
+          h *= smoothstep(this.hubClearRadius - 0.01, this.hubClearRadius + 0.03, r);
+        }
+
+        this.baseH[idx] = h;
+        this.grooveMask[idx] = groove;
+      }
+    }
+
+    // Keep central hub clear
+    if (name === 'flat') {
+      this.autoSpoon.state = 'idle';
+      this.autoSpoon.phase = 0;
+      this.autoSpoon.timer = 2.0;
+    }
+
+    if (name === 'sad') {
+      this.bladeAngle = -1.24;
+    }
+
+    // Gentle initial slumping so walls look natural immediately
+    this._slumpPass(0.24, 0.044);
+    this._measureAndPack();
+  };
+
+  SandSimulation.prototype.carveStroke = function (u0, v0, u1, v1, radius, strength) {
+    radius = radius || 0.068;
+    strength = strength || 0.42;
+    var N = this.N;
+    var outerR = radius * 1.65;
+
+    var minU = Math.min(u0, u1) - outerR;
+    var maxU = Math.max(u0, u1) + outerR;
+    var minV = Math.min(v0, v1) - outerR;
+    var maxV = Math.max(v0, v1) + outerR;
+
+    var x0 = clamp(Math.floor(((minU + 1) * 0.5) * N), 0, N - 1);
+    var x1 = clamp(Math.ceil(((maxU + 1) * 0.5) * N), 0, N - 1);
+    var y0 = clamp(Math.floor(((minV + 1) * 0.5) * N), 0, N - 1);
+    var y1 = clamp(Math.ceil(((maxV + 1) * 0.5) * N), 0, N - 1);
+
+    var du = u1 - u0;
+    var dv = v1 - v0;
+    var segLenSq = du * du + dv * dv;
+
+    for (var y = y0; y <= y1; y++) {
+      var v = this.vCoord[y];
+      var row = y * N;
+      for (var x = x0; x <= x1; x++) {
+        var idx = row + x;
+        if (!this.insideMask[idx]) continue;
+        var rCenter = this.radiusGrid[idx];
+        if (rCenter < this.hubClearRadius + 0.01 || rCenter > 0.985) continue;
+
+        var u = this.uCoord[x];
+        var t = segLenSq > 1e-7 ? clamp(((u - u0) * du + (v - v0) * dv) / segLenSq, 0, 1) : 0;
+        var cx = u0 + du * t;
+        var cy = v0 + dv * t;
+        var dist = Math.hypot(u - cx, v - cy);
+
+        if (dist < radius) {
+          var k = smoothstep(radius, 0, dist);
+          var targetDepth = -0.84;
+          var next = this.baseH[idx] - k * strength;
+          if (next < targetDepth) {
+            next = targetDepth + (next - targetDepth) * 0.25;
+          }
+          this.baseH[idx] = clamp(next, -0.92, 1.2);
+          this.grooveMask[idx] *= 1 - 0.85 * k;
+        } else if (dist < outerR) {
+          // Displaced sand lip around carved groove
+          var rimT = (dist - radius) / (outerR - radius);
+          var rim = Math.sin(rimT * Math.PI) * 0.065 * strength;
+          this.baseH[idx] = clamp(this.baseH[idx] + rim, -0.92, 1.2);
+          this.grooveMask[idx] *= 0.92;
+        }
+      }
+    }
+    this.smoothedNotified = false;
+  };
+
+  SandSimulation.prototype.pourSand = function (u, v, dt, radius, rate) {
+    radius = radius || 0.165;
+    rate = rate || 2.4;
+    var N = this.N;
+    var amount = rate * dt;
+
+    var x0 = clamp(Math.floor(((u - radius + 1) * 0.5) * N), 0, N - 1);
+    var x1 = clamp(Math.ceil(((u + radius + 1) * 0.5) * N), 0, N - 1);
+    var y0 = clamp(Math.floor(((v - radius + 1) * 0.5) * N), 0, N - 1);
+    var y1 = clamp(Math.ceil(((v + radius + 1) * 0.5) * N), 0, N - 1);
+
+    for (var y = y0; y <= y1; y++) {
+      var vc = this.vCoord[y];
+      var row = y * N;
+      for (var x = x0; x <= x1; x++) {
+        var idx = row + x;
+        if (!this.insideMask[idx]) continue;
+        var rCenter = this.radiusGrid[idx];
+        if (rCenter < this.hubClearRadius + 0.01 || rCenter > 0.985) continue;
+
+        var uc = this.uCoord[x];
+        var dist = Math.hypot(uc - u, vc - v);
+        if (dist < radius) {
+          var profile = smoothstep(radius, 0, dist);
+          var grainJitter = 0.85 + 0.30 * hash2(x + dt * 31.7, y - dt * 17.3);
+          var add = Math.pow(profile, 1.35) * amount * grainJitter;
+          this.baseH[idx] = clamp(this.baseH[idx] + add, -0.92, 1.35);
+          this.grooveMask[idx] *= 1 - 0.7 * profile;
+        }
+      }
+    }
+  };
+
+  SandSimulation.prototype._ensureStampCanvas = function () {
+    if (this._stampCanvas) return this._stampCanvas;
+    if (typeof document !== 'undefined' && document.createElement) {
+      this._stampCanvas = document.createElement('canvas');
+      this._stampCanvas.width = this.N;
+      this._stampCanvas.height = this.N;
+      this._stampCtx = this._stampCanvas.getContext('2d');
+    }
+    return this._stampCanvas;
+  };
+
+  SandSimulation.prototype._splitLinesForTray = function (text) {
+    var clean = String(text || '').trim().replace(/\s+/g, ' ');
+    if (!clean) return [];
+
+    // Check if there are spaces (English / mixed phrase)
+    if (clean.indexOf(' ') !== -1) {
+      if (clean.length <= 5) return [clean];
+      var words = clean.split(' ');
+      if (words.length >= 2) {
+        var bestIdx = 1;
+        var bestDiff = Infinity;
+        for (var i = 1; i < words.length; i++) {
+          var left = words.slice(0, i).join(' ');
+          var right = words.slice(i).join(' ');
+          var diff = Math.abs(left.length - right.length);
+          if (diff < bestDiff) {
+            bestDiff = diff;
+            bestIdx = i;
+          }
+        }
+        return [words.slice(0, bestIdx).join(' '), words.slice(bestIdx).join(' ')];
+      }
+    }
+
+    // For CJK / spaceless strings >= 4 chars, split into 2 lines so each glyph has ample pixel resolution
+    if (clean.length <= 3) return [clean];
+    var mid = Math.ceil(clean.length / 2);
+    return [clean.slice(0, mid), clean.slice(mid)];
+  };
+
+  SandSimulation.prototype._blurBuffer = function (src, dst, passes) {
+    var N = this.N;
+    var tmp = this._stampTempB;
+    dst.set(src);
+    for (var p = 0; p < passes; p++) {
+      // Horizontal
+      for (var y = 0; y < N; y++) {
+        var row = y * N;
+        for (var x = 0; x < N; x++) {
+          var xm = x > 0 ? x - 1 : x;
+          var xp = x < N - 1 ? x + 1 : x;
+          tmp[row + x] = dst[row + xm] * 0.25 + dst[row + x] * 0.5 + dst[row + xp] * 0.25;
+        }
+      }
+      // Vertical
+      for (var y2 = 0; y2 < N; y2++) {
+        var ym = y2 > 0 ? y2 - 1 : y2;
+        var yp = y2 < N - 1 ? y2 + 1 : y2;
+        var r0 = ym * N;
+        var r1 = y2 * N;
+        var r2 = yp * N;
+        for (var x2 = 0; x2 < N; x2++) {
+          dst[r1 + x2] = tmp[r0 + x2] * 0.25 + tmp[r1 + x2] * 0.5 + tmp[r2 + x2] * 0.25;
+        }
+      }
+    }
+  };
+
+  /**
+   * Stamp emotional text into the sand bed, avoiding the central square hub.
+   * Accepts an optional alphaMask (Uint8ClampedArray or Float32Array length N*N) for headless testing.
+   */
+  SandSimulation.prototype.imprintText = function (text, optionalAlphaMask) {
+    var N = this.N;
+    var rawAlpha = this._stampTempA;
+    rawAlpha.fill(0);
+
+    if (optionalAlphaMask) {
+      for (var i = 0; i < N * N; i++) {
+        rawAlpha[i] = optionalAlphaMask[i] > 1 ? optionalAlphaMask[i] / 255 : optionalAlphaMask[i];
+      }
+    } else {
+      var canvas = this._ensureStampCanvas();
+      var ctx = this._stampCtx;
+      if (!canvas || !ctx) return false;
+
+      var lines = this._splitLinesForTray(text);
+      if (lines.length === 0) return false;
+
+      ctx.clearRect(0, 0, N, N);
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+
+      var fontStack = '"PingFang SC", "Noto Sans SC", "Microsoft YaHei", "Segoe UI", sans-serif';
+
+      function drawFittedLine(str, yCenter, maxWidth, baseSize) {
+        var size = baseSize;
+        ctx.font = '500 ' + size + 'px ' + fontStack;
+        var measured = ctx.measureText(str).width;
+        if (measured > maxWidth) {
+          size = Math.max(20, Math.floor(size * (maxWidth / measured)));
+          ctx.font = '500 ' + size + 'px ' + fontStack;
+        }
+        ctx.fillText(str, N * 0.5, yCenter);
+      }
+
+      if (lines.length === 1) {
+        // Place centered in upper half above the hub so it stays crisp and unobstructed
+        var size1 = lines[0].length <= 2 ? 66 : lines[0].length <= 3 ? 56 : 44;
+        drawFittedLine(lines[0], N * 0.31, N * 0.65, size1);
+      } else {
+        var maxLen = Math.max(lines[0].length, lines[1].length);
+        var size2 = maxLen <= 2 ? 58 : maxLen <= 4 ? 46 : maxLen <= 7 ? 36 : 29;
+        drawFittedLine(lines[0], N * 0.295, N * 0.64, size2);
+        drawFittedLine(lines[1], N * 0.705, N * 0.64, size2);
+      }
+
+      var imgData = ctx.getImageData(0, 0, N, N).data;
+      for (var p = 0; p < N * N; p++) {
+        rawAlpha[p] = imgData[p * 4 + 3] / 255;
+      }
+    }
+
+    // Create crisp beveled depression from rasterized mask (1 blur pass preserves fine CJK inner strokes)
+    var blurred = new Float32Array(N * N);
+    this._blurBuffer(rawAlpha, blurred, 1);
+
+    var target = new Float32Array(N * N);
+    var hasInk = false;
+    for (var y = 0; y < N; y++) {
+      var row = y * N;
+      for (var x = 0; x < N; x++) {
+        var idx = row + x;
+        if (!this.insideMask[idx]) continue;
+        var r = this.radiusGrid[idx];
+        if (r < this.hubClearRadius + 0.045 || r > 0.90) continue;
+
+        var core = Math.max(rawAlpha[idx] * 0.78, blurred[idx] * 0.88);
+        if (core > 0.05) {
+          hasInk = true;
+          target[idx] = -clamp(core * 0.56, 0, 0.52);
+        }
+      }
+    }
+
+    if (!hasInk) return false;
+
+    // Freshly sweep/level prior deep marks so stamped mood text reads clearly
+    for (var k = 0; k < N * N; k++) {
+      if (this.insideMask[k]) {
+        this.baseH[k] *= 0.12;
+        this.grooveMask[k] = 0.85;
+      }
+    }
+    this.clearBladeLoad();
+
+    this.activeStamp = {
+      target: target,
+      progress: 0,
+      applied: 0,
+      duration: 0.36
+    };
+    this.smoothedNotified = false;
+    return true;
+  };
+
+  SandSimulation.prototype._updateActiveStamp = function (dt) {
+    var st = this.activeStamp;
+    if (!st) return;
+
+    st.progress = Math.min(1.0, st.progress + dt / st.duration);
+    var eased = 1 - Math.pow(1 - st.progress, 3);
+    var deltaFactor = eased - st.applied;
+    st.applied = eased;
+
+    var N = this.N;
+    var target = st.target;
+    for (var i = 0; i < N * N; i++) {
+      var d = target[i];
+      if (d < -0.001) {
+        this.baseH[i] = clamp(this.baseH[i] + d * deltaFactor, -0.88, 1.2);
+        this.grooveMask[i] *= 1 - 0.85 * deltaFactor;
+      }
+    }
+
+    if (st.progress >= 1.0) {
+      this.activeStamp = null;
+    }
+  };
+
+  SandSimulation.prototype._slumpPass = function (rate, talus) {
+    var N = this.N;
+    var h = this.baseH;
+    var d = this.delta;
+    var mask = this.insideMask;
+    d.fill(0);
+
+    for (var y = 0; y < N; y++) {
+      var row = y * N;
+      for (var x = 0; x < N; x++) {
+        var idx = row + x;
+        if (!mask[idx]) continue;
+        var h0 = h[idx];
+
+        if (x + 1 < N && mask[idx + 1]) {
+          var dhx = h[idx + 1] - h0;
+          var ax = dhx < 0 ? -dhx : dhx;
+          if (ax > talus) {
+            var fx = (ax - talus) * rate * (dhx > 0 ? 1 : -1);
+            d[idx] += fx;
+            d[idx + 1] -= fx;
+          }
+        }
+        if (y + 1 < N && mask[idx + N]) {
+          var dhy = h[idx + N] - h0;
+          var ay = dhy < 0 ? -dhy : dhy;
+          if (ay > talus) {
+            var fy = (ay - talus) * rate * (dhy > 0 ? 1 : -1);
+            d[idx] += fy;
+            d[idx + N] -= fy;
+          }
+        }
+      }
+    }
+
+    for (var i = 0; i < N * N; i++) {
+      if (mask[i]) {
+        h[i] = clamp(h[i] + d[i], -0.95, 1.25);
+      }
+    }
+  };
+
+  SandSimulation.prototype._stepBlade = function (dt) {
+    if (this.paused) return;
+    var totalDelta = this.angularSpeed * this.speedMultiplier * dt;
+    if (totalDelta <= 0) return;
+
+    var subSteps = clamp(Math.ceil(totalDelta / 0.025), 1, 5);
+    var stepAngle = totalDelta / subSteps;
+    var N = this.N;
+    var M = this.M;
+    var load = this.bladeLoad;
+    var loadNext = this.bladeLoadNext;
+    var hubBinLo = Math.floor((( -this.hubClearRadius + 1) * 0.5) * M);
+    var hubBinHi = Math.ceil(((  this.hubClearRadius + 1) * 0.5) * M);
+
+    for (var step = 0; step < subSteps; step++) {
+      var theta0 = this.bladeAngle;
+      var theta1 = theta0 - stepAngle; // CCW rotation
+      this.bladeAngle = theta1;
+
+      var cos0 = Math.cos(theta0);
+      var sin0 = Math.sin(theta0);
+      var cos1 = Math.cos(theta1);
+      var sin1 = Math.sin(theta1);
+
+      // 1. Exact zero-crossing swept cells
+      for (var y = 0; y < N; y++) {
+        var v = this.vCoord[y];
+        var row = y * N;
+        for (var x = 0; x < N; x++) {
+          var idx = row + x;
+          if (!this.insideMask[idx]) continue;
+          var r = this.radiusGrid[idx];
+          if (r <= this.hubClearRadius || r >= 0.992) continue;
+
+          var u = this.uCoord[x];
+          var fwd0 = u * sin0 - v * cos0;
+          var fwd1 = u * sin1 - v * cos1;
+          var s = u * cos1 + v * sin1;
+
+          var swept = s >= 0 ? (fwd0 >= 0 && fwd1 < 0) : (fwd0 <= 0 && fwd1 > 0);
+          if (swept) {
+            var bin = clamp(Math.floor(((s + 1) * 0.5) * M), 0, M - 1);
+            var hVal = this.baseH[idx];
+            if (hVal > 0.0005) {
+              this.baseH[idx] = 0;
+              load[bin] += hVal;
+            } else if (hVal < -0.0005 && load[bin] > 0.0005) {
+              // Fill pit from blade reservoir
+              var need = -hVal;
+              var give = Math.min(need, load[bin] * 0.92);
+              this.baseH[idx] = hVal + give;
+              load[bin] -= give;
+            }
+            this.grooveMask[idx] = Math.min(1.0, this.grooveMask[idx] + 0.88);
+          } else {
+            // Leading bow-wave toe trickles sand into deep depressions slightly ahead of the blade
+            var fwdSigned = s >= 0 ? fwd1 : -fwd1;
+            if (fwdSigned > 0 && fwdSigned < 0.068) {
+              var hAhead = this.baseH[idx];
+              if (hAhead < -0.012) {
+                var binAhead = clamp(Math.floor(((s + 1) * 0.5) * M), 0, M - 1);
+                var avail = load[binAhead];
+                if (avail > 0.02) {
+                  var reach = 0.018 + Math.min(0.05, avail * 0.0018);
+                  if (fwdSigned < reach) {
+                    var trickle = Math.min(-hAhead * 0.42, avail * 0.085);
+                    this.baseH[idx] = hAhead + trickle;
+                    load[binAhead] -= trickle;
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+
+      // 2. Radial lateral spreading of carried sand ridge along blade
+      loadNext.set(load);
+      for (var b = 1; b < M - 1; b++) {
+        if (b >= hubBinLo && b <= hubBinHi) {
+          loadNext[b] = 0;
+          continue;
+        }
+        var cur = load[b];
+        if (cur <= 0.001) continue;
+        // Higher mounds spread wider radially
+        var diffRate = clamp(0.09 + cur * 0.007, 0.09, 0.32);
+        var share = cur * diffRate;
+        var canLeft = !(b - 1 >= hubBinLo && b - 1 <= hubBinHi) && b > 2;
+        var canRight = !(b + 1 >= hubBinLo && b + 1 <= hubBinHi) && b < M - 3;
+        if (canLeft && canRight) {
+          loadNext[b] -= share;
+          loadNext[b - 1] += share * 0.5;
+          loadNext[b + 1] += share * 0.5;
+        } else if (canLeft) {
+          loadNext[b] -= share * 0.5;
+          loadNext[b - 1] += share * 0.5;
+        } else if (canRight) {
+          loadNext[b] -= share * 0.5;
+          loadNext[b + 1] += share * 0.5;
+        }
+      }
+      for (var k = 0; k < M; k++) {
+        load[k] = clamp(loadNext[k], 0, 72.0);
+      }
+    }
+
+    // Keep bladeAngle bounded to avoid precision loss over long runs
+    var twoPi = Math.PI * 2;
+    this.bladeAngle = ((this.bladeAngle % twoPi) + twoPi) % twoPi;
+    if (this.bladeAngle > Math.PI) this.bladeAngle -= twoPi;
+  };
+
+  SandSimulation.prototype._updateAutoSpoon = function (dt) {
+    if (!this.autoSpoonEnabled) {
+      this.autoSpoon.state = 'idle';
+      this.autoSpoon.phase = 0;
+      return;
+    }
+
+    var sp = this.autoSpoon;
+    if (sp.state === 'idle') {
+      sp.timer -= dt;
+      if (sp.timer <= 0) {
+        // Pick a radial target where depressions exist and blade load is relatively low
+        var target = this._findBestAutoSpoonTarget();
+        if (!target) {
+          sp.timer = 1.2;
+          return;
+        }
+        sp.u = target.u;
+        sp.v = target.v;
+        sp.state = 'entering';
+        sp.phase = 0;
+        sp.amountRemaining = 1.0;
+      }
+    } else if (sp.state === 'entering') {
+      sp.phase += dt / 0.55;
+      if (sp.phase >= 1) {
+        sp.state = 'pouring';
+        sp.phase = 0;
+      }
+    } else if (sp.state === 'pouring') {
+      sp.phase += dt / 0.62;
+      this.pourSand(sp.u, sp.v, dt, 0.165, 2.85);
+      if (sp.phase >= 1) {
+        sp.state = 'leaving';
+        sp.phase = 0;
+      }
+    } else if (sp.state === 'leaving') {
+      sp.phase += dt / 0.45;
+      if (sp.phase >= 1) {
+        sp.state = 'idle';
+        sp.phase = 0;
+        sp.timer = 0.85 + Math.random() * 0.55;
+      }
+    }
+  };
+
+  SandSimulation.prototype._findBestAutoSpoonTarget = function () {
+    var N = this.N;
+    var bandDeficit = new Float32Array(8); // radius 0.14..0.90 split into 8 radial bands
+    var bandSum = 0;
+
+    for (var y = 0; y < N; y += 2) {
+      var row = y * N;
+      for (var x = 0; x < N; x += 2) {
+        var idx = row + x;
+        if (!this.insideMask[idx]) continue;
+        var h = this.baseH[idx];
+        if (h < -0.04) {
+          var r = this.radiusGrid[idx];
+          if (r > 0.13 && r < 0.92) {
+            var band = clamp(Math.floor(((r - 0.13) / 0.79) * 8), 0, 7);
+            bandDeficit[band] += -h;
+            bandSum += -h;
+          }
+        }
+      }
+    }
+
+    if (bandSum < 0.8) return null;
+
+    var bestBand = 0;
+    var bestScore = -1;
+    for (var b = 0; b < 8; b++) {
+      var rMid = 0.13 + ((b + 0.5) / 8) * 0.79;
+      var binPos = this._binFromS(rMid);
+      var binNeg = this._binFromS(-rMid);
+      var existing = this.bladeLoad[binPos] + this.bladeLoad[binNeg];
+      var score = bandDeficit[b] - existing * 0.35;
+      if (score > bestScore) {
+        bestScore = score;
+        bestBand = b;
+      }
+    }
+
+    var targetR = clamp(0.13 + ((bestBand + 0.5) / 8) * 0.79 + (Math.random() - 0.5) * 0.06, 0.17, 0.78);
+    // Drop slightly ahead of the blade's upcoming sweep on either half, biased toward lower-right / center like video
+    var aheadOffset = 0.55 + Math.random() * 0.45;
+    var dropAngle = this.bladeAngle - aheadOffset;
+    var u = Math.cos(dropAngle) * targetR;
+    var v = Math.sin(dropAngle) * targetR;
+    // Prefer lower/right hemisphere visually when feasible
+    if (v < -0.15 && Math.random() < 0.65) {
+      u = -u;
+      v = -v;
+    }
+    return { u: clamp(u, -0.76, 0.76), v: clamp(v, -0.76, 0.76) };
+  };
+
+  SandSimulation.prototype._composeRenderHeight = function () {
+    var N = this.N;
+    var M = this.M;
+    this.renderH.set(this.baseH);
+
+    var cosA = Math.cos(this.bladeAngle);
+    var sinA = Math.sin(this.bladeAngle);
+
+    // Project carried bladeLoad as organic curved crescent bow-wave ahead of blade
+    for (var y = 0; y < N; y++) {
+      var v = this.vCoord[y];
+      var row = y * N;
+      for (var x = 0; x < N; x++) {
+        var idx = row + x;
+        if (!this.insideMask[idx]) continue;
+        var r = this.radiusGrid[idx];
+        if (r <= this.hubClearRadius || r >= 0.992) continue;
+
+        var u = this.uCoord[x];
+        var s = u * cosA + v * sinA;
+        var fwd = u * sinA - v * cosA;
+        var fwdSigned = s >= 0 ? fwd : -fwd;
+        if (fwdSigned <= 0.002 || fwdSigned >= 0.16) continue;
+
+        var binF = ((s + 1) * 0.5) * M;
+        var b0 = clamp(Math.floor(binF), 0, M - 1);
+        var b1 = clamp(b0 + 1, 0, M - 1);
+        var bm = clamp(b0 - 1, 0, M - 1);
+        var bp = clamp(b1 + 1, 0, M - 1);
+        var frac = binF - b0;
+        var loadCenter = this.bladeLoad[b0] * (1 - frac) + this.bladeLoad[b1] * frac;
+        var load = this.bladeLoad[bm] * 0.2 + loadCenter * 0.6 + this.bladeLoad[bp] * 0.2;
+        if (load < 0.008) continue;
+
+        var ridgeWidth = clamp(0.022 + Math.sqrt(load) * 0.017, 0.022, 0.145);
+        if (fwdSigned >= ridgeWidth) continue;
+
+        var t = fwdSigned / ridgeWidth;
+        var profile = Math.pow(1 - t, 1.35) * smoothstep(0.0, 0.14, t);
+        var ridgeH = Math.min(0.62, Math.sqrt(load) * 0.125) * profile;
+
+        // Smoothly merge carried crescent ridge over any unshaved positive mound
+        var base = this.renderH[idx];
+        var nextH = base > 0 ? Math.max(base, ridgeH) + Math.min(base, ridgeH) * 0.28 : base + ridgeH;
+        this.renderH[idx] = clamp(nextH, -0.95, 1.3);
+      }
+    }
+  };
+
+  SandSimulation.prototype._measureAndPack = function () {
+    var N = this.N;
+    var dep = 0;
+    for (var i = 0; i < N * N; i++) {
+      var h = this.renderH[i];
+      var g = this.grooveMask[i];
+      this.packedRG[i * 2] = h;
+      this.packedRG[i * 2 + 1] = g;
+      if (this.insideMask[i] && this.baseH[i] < -0.025) {
+        dep += -this.baseH[i];
+      }
+    }
+
+    var loadSum = 0;
+    for (var b = 0; b < this.M; b++) {
+      loadSum += this.bladeLoad[b];
+    }
+
+    this.depressionVolume = dep;
+    this.totalBladeLoad = loadSum;
+
+    if (dep > 8.0) {
+      this.hadSignificantDepression = true;
+      this.smoothedNotified = false;
+    } else if (this.hadSignificantDepression && !this.smoothedNotified && dep < 0.45) {
+      this.smoothedNotified = true;
+      this.hadSignificantDepression = false;
+      if (this.onSmoothed) this.onSmoothed();
+    }
+  };
+
+  SandSimulation.prototype.step = function (dt) {
+    dt = clamp(dt, 0.001, 0.05);
+    this._updateActiveStamp(dt);
+    this._updateAutoSpoon(dt);
+    this._stepBlade(dt);
+    this._slumpPass(0.24, 0.043);
+    this._composeRenderHeight();
+    this._measureAndPack();
+  };
+
+  NS.SandSimulation = SandSimulation;
+})(typeof window !== 'undefined' ? window : globalThis);

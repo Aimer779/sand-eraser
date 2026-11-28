@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>时间会治愈一切 · Time Heals Everything</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@1,400;1,500&family=ZCOOL+XiaoWei&display=swap" />
+  <link rel="stylesheet" href="style.css" />
+  <script src="sim.js" defer></script>
+  <script src="renderer.js" defer></script>
+  <script src="audio.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <div id="app" class="app">
+    <header class="hud-top">
+      <div class="brand">
+        <span class="brand-title">时间会治愈一切</span>
+        <span class="brand-sub">Time Heals Everything</span>
+      </div>
+      <div class="top-actions">
+        <button id="btn-audio" class="icon-btn" type="button" aria-pressed="true" aria-label="声音开关" data-tooltip="沙粒音效" data-tooltip-pos="bottom">
+          <svg id="icon-audio-on" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M11 5L6 9H2v6h4l5 4V5z" />
+            <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+            <path d="M18.5 5.5a9 9 0 0 1 0 13" />
+          </svg>
+          <svg id="icon-audio-off" class="hidden" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M11 5L6 9H2v6h4l5 4V5z" />
+            <line x1="22" y1="9" x2="16" y2="15" />
+            <line x1="16" y1="9" x2="22" y2="15" />
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <main class="stage-wrap">
+      <div id="stage" class="stage" aria-label="交互沙盘">
+        <canvas id="sand-webgl"></canvas>
+        <canvas id="sand-overlay"></canvas>
+      </div>
+      <p id="status-whisper" class="status-whisper">拖动压刻沙面 · 切换「添沙」倒沙填平</p>
+    </main>
+
+    <div id="imprint-drawer" class="imprint-drawer" aria-hidden="true">
+      <div class="drawer-tabs" role="tablist" aria-label="压印方式">
+        <button class="drawer-tab active" type="button" role="tab" aria-selected="true" data-tab="text">文字</button>
+        <button class="drawer-tab" type="button" role="tab" aria-selected="false" data-tab="pattern">图形</button>
+      </div>
+
+      <div id="panel-text" class="drawer-panel">
+        <div class="drawer-row">
+          <input
+            id="imprint-input"
+            class="imprint-input"
+            type="text"
+            maxlength="24"
+            placeholder="写下一句想放下的念头…"
+            autocomplete="off"
+          />
+          <button id="btn-imprint-confirm" class="confirm-btn" type="button">压入沙面</button>
+        </div>
+        <div class="preset-chips" aria-label="情绪短句">
+          <button class="chip" type="button" data-text="算了">算了</button>
+          <button class="chip" type="button" data-text="好累">好累</button>
+          <button class="chip" type="button" data-text="别想太多">别想太多</button>
+          <button class="chip" type="button" data-text="翻篇吧">翻篇吧</button>
+          <button class="chip" type="button" data-text="Let it go">Let it go</button>
+        </div>
+      </div>
+
+      <div id="panel-pattern" class="drawer-panel hidden">
+        <div class="preset-chips pattern-chips" aria-label="沙面纹样">
+          <button class="chip" type="button" data-preset="sad">难过脸</button>
+          <button class="chip" type="button" data-preset="wave">水波</button>
+          <button class="chip" type="button" data-preset="rain">雨丝</button>
+          <button class="chip" type="button" data-preset="spiral">年轮</button>
+        </div>
+      </div>
+    </div>
+
+    <nav class="dock" aria-label="沙盘控制">
+      <div class="segmented" role="group" aria-label="工具切换">
+        <button id="tool-carve" class="seg-btn active" type="button" data-tool="carve" data-tooltip="压出凹痕" data-kbd="1">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M17.5 4.5l-7 10.5" />
+            <path d="M4.5 16.5c3 2.6 7 2.6 10 0c2-1.7 3.8-1.7 5 0" />
+          </svg>
+          <span>压刻</span>
+        </button>
+        <button id="tool-spoon" class="seg-btn" type="button" data-tool="spoon" data-tooltip="倾倒细沙" data-kbd="2">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M19.5 6.2l-8.4 3.6c-1.8-1.2-4.6-0.7-6.3 1.2c1.8 2.2 4.9 2.6 7.0 0.9" />
+            <circle cx="5.2" cy="15.2" r="1.1" fill="currentColor" stroke="none" />
+            <circle cx="7.8" cy="18.2" r="1.05" fill="currentColor" stroke="none" />
+            <circle cx="4.8" cy="20.2" r="0.95" fill="currentColor" stroke="none" />
+          </svg>
+          <span>添沙</span>
+        </button>
+      </div>
+
+      <span class="dock-sep" aria-hidden="true"></span>
+
+      <button id="btn-imprint-toggle" class="dock-btn" type="button" aria-expanded="false" data-tooltip="压入文字或纹样" data-kbd="T">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M9.5 4.5h5l-1 6h-3l-1-6z" />
+          <rect x="6" y="10.5" width="12" height="3.5" rx="1.2" />
+          <path d="M4.5 18.5h15" />
+        </svg>
+        <span>压印</span>
+      </button>
+
+      <span class="dock-sep" aria-hidden="true"></span>
+
+      <button id="btn-auto-spoon" class="dock-btn dock-auto-btn" type="button" aria-pressed="false" data-tooltip="定时自动补沙">
+        <span class="dot" aria-hidden="true"></span>
+        <span>自动</span>
+      </button>
+
+      <button id="btn-play-toggle" class="dock-icon-btn" type="button" aria-label="暂停或继续旋转" data-tooltip="暂停 / 继续" data-kbd="Space">
+        <svg id="icon-pause" viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true">
+          <rect x="6.5" y="5.5" width="3.5" height="13" rx="1" />
+          <rect x="14" y="5.5" width="3.5" height="13" rx="1" />
+        </svg>
+        <svg id="icon-play" class="hidden" viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true">
+          <polygon points="7.5,5.5 19,12 7.5,18.5" />
+        </svg>
+      </button>
+
+      <button id="btn-speed" class="dock-btn speed-btn" type="button" data-tooltip="切换转速">1×</button>
+
+      <span class="dock-sep" aria-hidden="true"></span>
+
+      <button id="btn-reset-sad" class="dock-icon-btn" type="button" aria-label="重演开场" data-tooltip="重演开场">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M5.2 10a7.2 7.2 0 1 0 2.3-3.6" />
+          <path d="M4.5 5.2v4.6h4.6" />
+        </svg>
+      </button>
+      <button id="btn-flatten" class="dock-icon-btn" type="button" aria-label="立即归平" data-tooltip="立即归平">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true">
+          <path d="M12 5v9.5" />
+          <path d="M4.5 14.5h15" />
+          <path d="M7.5 18.5h9" opacity="0.52" />
+        </svg>
+      </button>
+    </nav>
+
+    <div id="ui-tooltip" class="ui-tooltip" role="tooltip" aria-hidden="true">
+      <span class="ui-tooltip-text"></span>
+      <kbd class="ui-tooltip-kbd hidden"></kbd>
+    </div>
+  </div>
+</body>
+</html>

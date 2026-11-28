@@ -1,0 +1,668 @@
+(function (global) {
+  'use strict';
+
+  var NS = (global.SandEraser = global.SandEraser || {});
+  NS.TRAY_SPAN = 1.085;
+
+  var VERT_SRC = `#version 300 es
+  precision highp float;
+  out vec2 vUv;
+  void main() {
+    float x = float((gl_VertexID & 1) << 2) - 1.0;
+    float y = float((gl_VertexID & 2) << 1) - 1.0;
+    vUv = vec2(x, y) * 0.5 + 0.5;
+    gl_Position = vec4(x, y, 0.0, 1.0);
+  }`;
+
+  var FRAG_SRC = `#version 300 es
+  precision highp float;
+
+  in vec2 vUv;
+  out vec4 fragColor;
+
+  uniform sampler2D uSimTex;
+  uniform float uGridSize;
+  uniform float uBladeAngle;
+  uniform float uTraySpan;
+  uniform float uTime;
+
+  float hash12(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+  }
+
+  vec2 hash22(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.xx + p3.yz) * p3.zy);
+  }
+
+  float valueNoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    float a = hash12(i);
+    float b = hash12(i + vec2(1.0, 0.0));
+    float c = hash12(i + vec2(0.0, 1.0));
+    float d = hash12(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+  }
+
+  vec2 sampleSim(vec2 p) {
+    vec2 f = clamp(p * 0.5 + 0.5, 0.0, 1.0) * uGridSize - 0.5;
+    ivec2 maxI = ivec2(int(uGridSize) - 1);
+    ivec2 i0 = clamp(ivec2(floor(f)), ivec2(0), maxI);
+    ivec2 i1 = min(i0 + ivec2(1), maxI);
+    vec2 t = clamp(f - floor(f), 0.0, 1.0);
+    vec2 a = texelFetch(uSimTex, i0, 0).rg;
+    vec2 b = texelFetch(uSimTex, ivec2(i1.x, i0.y), 0).rg;
+    vec2 c = texelFetch(uSimTex, ivec2(i0.x, i1.y), 0).rg;
+    vec2 d = texelFetch(uSimTex, i1, 0).rg;
+    return mix(mix(a, b, t.x), mix(c, d, t.x), t.y);
+  }
+
+  float sampleH(vec2 p) {
+    return sampleSim(p).r;
+  }
+
+  float sdRoundBox(vec2 p, vec2 b, float r) {
+    vec2 q = abs(p) - b + r;
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+  }
+
+  void main() {
+    // Tray coordinates: +u right, +v down
+    vec2 p = vec2(vUv.x * 2.0 - 1.0, 1.0 - vUv.y * 2.0) * uTraySpan;
+    float r = length(p);
+
+    // Pure black-obsidian background + soft outer halo fading smoothly to zero before canvas boundary
+    vec3 bgCol = vec3(0.01176, 0.01176, 0.01568);
+    float haloFade = smoothstep(1.084, 1.036, r);
+    float outerHalo = exp(-max(0.0, r - 1.035) * 38.0) * 0.24 * haloFade;
+    bgCol += vec3(0.86, 0.90, 0.98) * outerHalo;
+
+    if (r > 1.072) {
+      fragColor = vec4(bgCol, 1.0);
+      return;
+    }
+
+    // Outer dark bezel + bright white illuminated ring matching video (continuous 360°)
+    if (r > 1.00) {
+      float rimIn = smoothstep(0.996, 1.004, r);
+      float rimOut = 1.0 - smoothstep(1.038, 1.048, r);
+      float ledMask = rimIn * rimOut;
+
+      float ringProfile = sin(clamp((r - 1.0) / 0.042, 0.0, 1.0) * 3.14159);
+      vec3 ledCol = mix(vec3(0.80, 0.83, 0.89), vec3(0.99, 0.99, 1.0), pow(ringProfile, 0.55));
+
+      float outerBezel = smoothstep(1.040, 1.046, r) * (1.0 - smoothstep(1.064, 1.072, r));
+      vec3 bezelCol = vec3(0.09, 0.09, 0.10) * outerBezel;
+      vec3 col = mix(bgCol, ledCol, ledMask) + bezelCol * (1.0 - ledMask);
+      fragColor = vec4(col, 1.0);
+      return;
+    }
+
+    // Inside circular sand bed (r <= 1.0)
+    vec2 sim = sampleSim(p);
+    float h = sim.r;
+    float grooveMask = sim.g;
+
+    // 3x3 Sobel normal in (+u right, +v down, +z up) space
+    float eps = 2.0 / uGridSize;
+    float hTL = sampleH(p + vec2(-eps, -eps));
+    float hT  = sampleH(p + vec2( 0.0, -eps));
+    float hTR = sampleH(p + vec2( eps, -eps));
+    float hL  = sampleH(p + vec2(-eps,  0.0));
+    float hR  = sampleH(p + vec2( eps,  0.0));
+    float hBL = sampleH(p + vec2(-eps,  eps));
+    float hB  = sampleH(p + vec2( 0.0,  eps));
+    float hBR = sampleH(p + vec2( eps,  eps));
+
+    float dhdu = ((hTR + 2.0 * hR + hBR) - (hTL + 2.0 * hL + hBL)) * 0.25;
+    float dhdv = ((hBL + 2.0 * hB + hBR) - (hTL + 2.0 * hT + hTR)) * 0.25;
+    float slopeScale = 17.5;
+    vec3 N = normalize(vec3(-dhdu * slopeScale, -dhdv * slopeScale, 1.0));
+
+    // Multi-scale quartz grain + concentric brushed blade grooves
+    vec2 grainCoord = p * 235.0;
+    float g1 = hash12(floor(grainCoord));
+    float g2 = hash12(floor(p * 115.0 + vec2(17.3, 41.9)));
+    vec2 gVec = hash22(floor(grainCoord)) - 0.5;
+
+    // Concentric fine rings swept by blade
+    float ringWave = sin(r * 460.0 + valueNoise(p * 36.0) * 1.4) * 0.5 + 0.5;
+    float ringFine = sin(r * 920.0) * 0.5 + 0.5;
+    float concentric = mix(ringWave, ringFine, 0.45) * grooveMask;
+
+    // Perturb normal slightly for tactile quartz grain sparkle & concentric brushing
+    vec2 radialDir = normalize(p + 1e-5);
+    vec3 Nmicro = normalize(N + vec3(
+      gVec.x * 0.20 + radialDir.x * (concentric - 0.5) * 0.14,
+      gVec.y * 0.20 + radialDir.y * (concentric - 0.5) * 0.14,
+      0.0
+    ));
+
+    // Primary overhead-upper grazing light (matches video pit shadow orientation)
+    vec3 Lkey = normalize(vec3(-0.14, -0.76, 0.56));
+    float ndlKey = max(dot(Nmicro, Lkey), 0.0);
+
+    // Heightfield raymarch shadow along key light
+    float shadow = 1.0;
+    vec2 rayStep = Lkey.xy * 0.011;
+    float rayZStep = Lkey.z * 0.165;
+    float rayH = h + 0.008;
+    for (int i = 1; i <= 12; i++) {
+      vec2 sp = p + rayStep * float(i);
+      if (length(sp) >= 0.995) break;
+      rayH += rayZStep;
+      float occH = sampleH(sp);
+      float diff = occH - rayH;
+      if (diff > 0.0) {
+        shadow -= clamp(diff * 5.2, 0.0, 0.85) * (1.0 - float(i) / 14.0);
+      }
+    }
+    shadow = clamp(shadow, 0.14, 1.0);
+
+    // Wider-ring ambient occlusion for pit depth & ridge uplift
+    float aoSum = 0.0;
+    float aoR = 0.036;
+    aoSum += sampleH(p + vec2( aoR,  0.0));
+    aoSum += sampleH(p + vec2(-aoR,  0.0));
+    aoSum += sampleH(p + vec2( 0.0,  aoR));
+    aoSum += sampleH(p + vec2( 0.0, -aoR));
+    aoSum += sampleH(p + vec2( aoR * 0.7,  aoR * 0.7));
+    aoSum += sampleH(p + vec2(-aoR * 0.7,  aoR * 0.7));
+    aoSum += sampleH(p + vec2( aoR * 0.7, -aoR * 0.7));
+    aoSum += sampleH(p + vec2(-aoR * 0.7, -aoR * 0.7));
+    float avgLocalH = aoSum * 0.125;
+    float relH = min(0.0, h - avgLocalH) * 1.45 + max(0.0, h) * 0.32 + min(0.0, h) * 0.42;
+    float cavityAO = clamp(0.94 + relH, 0.22, 1.12);
+
+    // 360-degree white LED rim inward light wash & slope wrap
+    vec3 Lrim = normalize(vec3(radialDir.x, radialDir.y, 0.34));
+    float rimWrap = max(dot(Nmicro, Lrim), 0.0);
+    float rimFalloff = smoothstep(0.45, 1.0, r);
+    float rimBounce = rimWrap * (0.20 + 0.36 * rimFalloff) + rimFalloff * 0.24;
+
+    // Warm light-tan quartz sand base palette
+    vec3 sandBase = mix(vec3(0.68, 0.60, 0.49), vec3(0.84, 0.77, 0.66), g1 * 0.65 + g2 * 0.35);
+    sandBase *= 0.94 + 0.08 * concentric;
+
+    // Deep warm-umber shadows inside depressions + bright cool-white edge highlight
+    vec3 shadowTint = vec3(0.16, 0.12, 0.09);
+    vec3 keyLightCol = vec3(1.03, 0.98, 0.91);
+    vec3 rimLightCol = vec3(0.93, 0.95, 1.0);
+
+    float directTerm = ndlKey * shadow;
+    vec3 lit = sandBase * (
+      shadowTint * (0.38 * cavityAO) +
+      keyLightCol * (0.64 * directTerm * cavityAO + 0.28 * cavityAO) +
+      rimLightCol * (rimBounce * 0.44)
+    );
+
+    // Subtle quartz micro-sparkle on sunlit grains
+    vec3 Hhalf = normalize(Lkey + vec3(0.0, 0.0, 1.0));
+    float glint = pow(max(dot(Nmicro, Hhalf), 0.0), 42.0) * smoothstep(0.66, 0.97, g1) * shadow;
+    lit += vec3(0.95, 0.91, 0.84) * glint * 0.24;
+
+    // Soft rim edge bounce & subtle darkening right against inner wall
+    float innerWallAO = smoothstep(1.0, 0.955, r);
+    lit *= mix(0.82, 1.0, innerWallAO);
+    lit += vec3(0.82, 0.86, 0.94) * smoothstep(0.92, 0.998, r) * 0.14;
+
+    // Rotating blade shadow & metallic body
+    vec2 bladeDir = vec2(cos(uBladeAngle), sin(uBladeAngle));
+    vec2 bladePerp = vec2(-bladeDir.y, bladeDir.x);
+
+    // Depth-aware blade cast shadow along -Lkey.xy
+    float bladeElev = 0.20;
+    vec2 shadowOffset = -Lkey.xy * clamp((bladeElev - h) * 0.042, 0.005, 0.028);
+    vec2 pShad = p - shadowOffset;
+    float dShadPerp = abs(dot(pShad, bladePerp));
+    float dShadAlong = abs(dot(pShad, bladeDir));
+    if (dShadAlong < 0.996) {
+      float bladeShadowMask = (1.0 - smoothstep(0.006, 0.019, dShadPerp)) * smoothstep(0.055, 0.085, dShadAlong);
+      lit *= (1.0 - bladeShadowMask * 0.48);
+    }
+
+    // Actual scraper blade bar
+    float dPerp = dot(p, bladePerp);
+    float absPerp = abs(dPerp);
+    float dAlong = abs(dot(p, bladeDir));
+    float halfBladeW = 0.0086;
+    if (dAlong < 0.999 && absPerp < halfBladeW + 0.004) {
+      float bladeAlpha = 1.0 - smoothstep(halfBladeW - 0.0018, halfBladeW + 0.0018, absPerp);
+      float edgeBevel = clamp(dot(bladePerp * sign(dPerp + 1e-6), Lkey.xy), -1.0, 1.0);
+      float topSpec = smoothstep(halfBladeW * 0.2, halfBladeW * 0.95, absPerp) * max(edgeBevel, 0.0);
+      vec3 bladeCol = vec3(0.11, 0.09, 0.11) + vec3(0.32, 0.29, 0.34) * topSpec;
+      // Subtle center sheen along blade spine
+      bladeCol += vec3(0.12, 0.10, 0.13) * (1.0 - smoothstep(0.0, halfBladeW * 0.55, absPerp));
+      lit = mix(lit, bladeCol, bladeAlpha);
+    }
+
+    // Central translucent square acrylic hub
+    float hubHalf = 0.068;
+    vec2 pHubLocal = vec2(dot(p, bladeDir), dot(p, bladePerp));
+    vec2 pHubShadow = vec2(dot(p - shadowOffset * 0.85, bladeDir), dot(p - shadowOffset * 0.85, bladePerp));
+    float sdHubShadow = sdRoundBox(pHubShadow, vec2(hubHalf), 0.014);
+    float hubShadowMask = 1.0 - smoothstep(-0.004, 0.018, sdHubShadow);
+    lit *= (1.0 - hubShadowMask * 0.22);
+
+    float sdHub = sdRoundBox(pHubLocal, vec2(hubHalf), 0.014);
+    if (sdHub < 0.006) {
+      float hubAlpha = 1.0 - smoothstep(-0.0025, 0.0025, sdHub);
+      // Frosted translucent refraction feel: soften underlying sand + glass specular
+      vec3 frosted = mix(lit, vec3(0.56, 0.53, 0.49), 0.50);
+      float rimBevel = exp(-abs(sdHub + 0.003) * 260.0);
+      float axleRing = exp(-abs(length(p) - 0.028) * 240.0);
+      vec3 hubCol = frosted + vec3(0.38, 0.39, 0.43) * rimBevel * 0.72 + vec3(0.16, 0.17, 0.19) * axleRing;
+      // Dark axle center dot
+      hubCol = mix(hubCol, vec3(0.14, 0.13, 0.14), (1.0 - smoothstep(0.012, 0.018, length(p))) * 0.65);
+      lit = mix(lit, hubCol, hubAlpha);
+    }
+
+    // Subtle filmic tone curve + gentle micro dither
+    lit = lit / (0.88 + lit * 0.24);
+    lit += (hash12(gl_FragCoord.xy + uTime * 13.7) - 0.5) * 0.006;
+
+    fragColor = vec4(clamp(lit, 0.0, 1.0), 1.0);
+  }`;
+
+  function compileShader(gl, type, src) {
+    var shader = gl.createShader(type);
+    gl.shaderSource(shader, src);
+    gl.compileShader(shader);
+    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+      var info = gl.getShaderInfoLog(shader);
+      gl.deleteShader(shader);
+      throw new Error('Shader compile error: ' + info);
+    }
+    return shader;
+  }
+
+  function SandRenderer(webglCanvas, overlayCanvas, sim) {
+    this.webglCanvas = webglCanvas;
+    this.overlayCanvas = overlayCanvas;
+    this.sim = sim;
+    this.traySpan = NS.TRAY_SPAN;
+    this.dpr = 1;
+    this.sizePx = 600;
+
+    this.mode = 'none';
+    this.gl = null;
+    this.ctx2d = null;
+    this.overlayCtx = overlayCanvas.getContext('2d');
+
+    this.grains = [];
+    this.pointer = { active: false, u: 0, v: 0, tool: 'carve', down: false };
+
+    this._initGL();
+    this.resize();
+  }
+
+  SandRenderer.prototype._initGL = function () {
+    var gl = this.webglCanvas.getContext('webgl2', {
+      alpha: false,
+      antialias: false,
+      depth: false,
+      stencil: false,
+      powerPreference: 'high-performance'
+    });
+
+    if (!gl) {
+      this._init2DFallback();
+      return;
+    }
+
+    try {
+      var vs = compileShader(gl, gl.VERTEX_SHADER, VERT_SRC);
+      var fs = compileShader(gl, gl.FRAGMENT_SHADER, FRAG_SRC);
+      var prog = gl.createProgram();
+      gl.attachShader(prog, vs);
+      gl.attachShader(prog, fs);
+      gl.linkProgram(prog);
+      if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+        throw new Error(gl.getProgramInfoLog(prog));
+      }
+
+      var tex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+
+      var N = this.sim.N;
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG32F, N, N, 0, gl.RG, gl.FLOAT, this.sim.packedRG);
+
+      this.gl = gl;
+      this.program = prog;
+      this.simTex = tex;
+      this.vao = gl.createVertexArray();
+      this.uSimTexLoc = gl.getUniformLocation(prog, 'uSimTex');
+      this.uGridSizeLoc = gl.getUniformLocation(prog, 'uGridSize');
+      this.uBladeAngleLoc = gl.getUniformLocation(prog, 'uBladeAngle');
+      this.uTraySpanLoc = gl.getUniformLocation(prog, 'uTraySpan');
+      this.uTimeLoc = gl.getUniformLocation(prog, 'uTime');
+      this.mode = 'webgl2';
+    } catch (err) {
+      console.warn('WebGL2 init failed, falling back to 2D:', err);
+      this.gl = null;
+      this._init2DFallback();
+    }
+  };
+
+  SandRenderer.prototype._init2DFallback = function () {
+    this.ctx2d = this.webglCanvas.getContext('2d');
+    this._fallbackOffscreen = document.createElement('canvas');
+    this._fallbackOffscreen.width = this.sim.N;
+    this._fallbackOffscreen.height = this.sim.N;
+    this._fallbackCtx = this._fallbackOffscreen.getContext('2d');
+    this._fallbackImage = this._fallbackCtx.createImageData(this.sim.N, this.sim.N);
+    this.mode = 'canvas2d';
+  };
+
+  SandRenderer.prototype.resize = function () {
+    var rect = this.webglCanvas.parentElement.getBoundingClientRect();
+    var cssSize = Math.max(200, Math.round(rect.width));
+    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.sizePx = cssSize;
+
+    var pxSize = Math.round(cssSize * this.dpr);
+    this.webglCanvas.width = pxSize;
+    this.webglCanvas.height = pxSize;
+    this.overlayCanvas.width = pxSize;
+    this.overlayCanvas.height = pxSize;
+
+    if (this.gl) {
+      this.gl.viewport(0, 0, pxSize, pxSize);
+    }
+  };
+
+  SandRenderer.prototype.trayToPx = function (u, v) {
+    var half = this.sizePx * 0.5;
+    return {
+      x: ((u / this.traySpan) * 0.5 + 0.5) * this.sizePx,
+      y: ((v / this.traySpan) * 0.5 + 0.5) * this.sizePx,
+      scale: half / this.traySpan
+    };
+  };
+
+  SandRenderer.prototype.spawnPourGrains = function (u, v, count) {
+    count = count || 6;
+    for (var i = 0; i < count; i++) {
+      if (this.grains.length > 140) this.grains.shift();
+      this.grains.push({
+        u: u - 0.025 + (Math.random() - 0.5) * 0.036,
+        v: v - 0.07 + (Math.random() - 0.5) * 0.02,
+        targetV: v + 0.015 + (Math.random() - 0.5) * 0.028,
+        speed: 0.26 + Math.random() * 0.22,
+        size: 1.5 + Math.random() * 1.6,
+        alpha: 0.85 + Math.random() * 0.15
+      });
+    }
+  };
+
+  SandRenderer.prototype.updateOverlayParticles = function (dt) {
+    for (var i = this.grains.length - 1; i >= 0; i--) {
+      var g = this.grains[i];
+      g.v += g.speed * dt;
+      g.alpha -= dt * 1.65;
+      if (g.v >= g.targetV + 0.02 || g.alpha <= 0) {
+        this.grains.splice(i, 1);
+      }
+    }
+  };
+
+  SandRenderer.prototype._renderWebGL = function (timeSec) {
+    var gl = this.gl;
+    var N = this.sim.N;
+
+    gl.useProgram(this.program);
+    gl.bindVertexArray(this.vao);
+
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.simTex);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, N, N, gl.RG, gl.FLOAT, this.sim.packedRG);
+
+    gl.uniform1i(this.uSimTexLoc, 0);
+    gl.uniform1f(this.uGridSizeLoc, N);
+    gl.uniform1f(this.uBladeAngleLoc, this.sim.bladeAngle);
+    gl.uniform1f(this.uTraySpanLoc, this.traySpan);
+    gl.uniform1f(this.uTimeLoc, timeSec);
+
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  };
+
+  SandRenderer.prototype._render2DFallback = function () {
+    var ctx = this.ctx2d;
+    var N = this.sim.N;
+    var img = this._fallbackImage;
+    var data = img.data;
+    var h = this.sim.renderH;
+
+    for (var y = 0; y < N; y++) {
+      var row = y * N;
+      for (var x = 0; x < N; x++) {
+        var idx = row + x;
+        var p = idx * 4;
+        if (!this.sim.insideMask[idx]) {
+          data[p] = 3;
+          data[p + 1] = 3;
+          data[p + 2] = 4;
+          data[p + 3] = 255;
+          continue;
+        }
+        var hl = x > 0 ? h[idx - 1] : h[idx];
+        var hr = x < N - 1 ? h[idx + 1] : h[idx];
+        var hu = y > 0 ? h[idx - N] : h[idx];
+        var hd = y < N - 1 ? h[idx + N] : h[idx];
+        var shade = 0.85 + (hu - hd) * 3.8 + (hl - hr) * 1.1 + h[idx] * 0.45;
+        shade = shade < 0.2 ? 0.2 : shade > 1.25 ? 1.25 : shade;
+        data[p] = Math.min(255, Math.round(196 * shade));
+        data[p + 1] = Math.min(255, Math.round(176 * shade));
+        data[p + 2] = Math.min(255, Math.round(145 * shade));
+        data[p + 3] = 255;
+      }
+    }
+
+    this._fallbackCtx.putImageData(img, 0, 0);
+
+    ctx.save();
+    ctx.scale(this.dpr, this.dpr);
+    ctx.fillStyle = '#030304';
+    ctx.fillRect(0, 0, this.sizePx, this.sizePx);
+
+    var center = this.sizePx * 0.5;
+    var sandR = center / this.traySpan;
+
+    ctx.drawImage(
+      this._fallbackOffscreen,
+      center - sandR,
+      center - sandR,
+      sandR * 2,
+      sandR * 2
+    );
+
+    ctx.beginPath();
+    ctx.arc(center, center, sandR * 1.02, 0, Math.PI * 2);
+    ctx.lineWidth = sandR * 0.04;
+    ctx.strokeStyle = '#f2f5fb';
+    ctx.stroke();
+
+    ctx.translate(center, center);
+    ctx.rotate(this.sim.bladeAngle);
+    ctx.fillStyle = '#231d22';
+    ctx.fillRect(-sandR * 0.995, -sandR * 0.009, sandR * 1.99, sandR * 0.018);
+
+    ctx.fillStyle = 'rgba(220, 214, 205, 0.55)';
+    var hub = sandR * 0.068;
+    ctx.fillRect(-hub, -hub, hub * 2, hub * 2);
+    ctx.restore();
+  };
+
+  SandRenderer.prototype._drawSpoonSilhouette = function (ctx, targetU, targetV, tiltProgress, opacity) {
+    var pt = this.trayToPx(targetU, targetV);
+    var scale = pt.scale;
+    ctx.save();
+    ctx.translate(pt.x, pt.y);
+    // Angled from bottom-right like the reference video
+    ctx.rotate(-0.62 - tiltProgress * 0.36);
+    ctx.globalAlpha = opacity;
+
+    // Soft cast shadow onto sand below
+    ctx.save();
+    ctx.translate(scale * 0.015, scale * 0.042);
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.32)';
+    ctx.beginPath();
+    ctx.ellipse(0, 0, scale * 0.068, scale * 0.048, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(scale * 0.05, -scale * 0.012);
+    ctx.lineTo(scale * 0.44, -scale * 0.024);
+    ctx.lineTo(scale * 0.44, scale * 0.024);
+    ctx.lineTo(scale * 0.05, scale * 0.012);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    // Tapered white plastic/ceramic handle fading gently into ambient shadow near edge
+    var handleGrad = ctx.createLinearGradient(scale * 0.04, 0, scale * 0.46, 0);
+    handleGrad.addColorStop(0, 'rgba(222, 218, 212, 0.94)');
+    handleGrad.addColorStop(0.55, 'rgba(176, 172, 166, 0.78)');
+    handleGrad.addColorStop(1, 'rgba(72, 70, 68, 0.12)');
+
+    ctx.fillStyle = handleGrad;
+    ctx.beginPath();
+    ctx.moveTo(scale * 0.045, -scale * 0.011);
+    ctx.lineTo(scale * 0.46, -scale * 0.022);
+    ctx.lineTo(scale * 0.46, scale * 0.022);
+    ctx.lineTo(scale * 0.045, scale * 0.011);
+    ctx.closePath();
+    ctx.fill();
+
+    // Spoon bowl with concave shadow & specular lip
+    var bowlGrad = ctx.createRadialGradient(
+      scale * 0.014, scale * 0.012, scale * 0.008,
+      -scale * 0.012, -scale * 0.006, scale * 0.078
+    );
+    bowlGrad.addColorStop(0, 'rgba(246, 244, 240, 0.96)');
+    bowlGrad.addColorStop(0.55, 'rgba(210, 204, 196, 0.94)');
+    bowlGrad.addColorStop(1, 'rgba(154, 148, 140, 0.92)');
+
+    ctx.fillStyle = bowlGrad;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, scale * 0.068, scale * 0.046, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Inner concave shading & rim highlight
+    ctx.strokeStyle = 'rgba(255, 252, 248, 0.42)';
+    ctx.lineWidth = Math.max(1, scale * 0.004);
+    ctx.beginPath();
+    ctx.ellipse(0, 0, scale * 0.066, scale * 0.044, 0, Math.PI * 0.9, Math.PI * 1.9);
+    ctx.stroke();
+
+    // Sand scoop nestled inside the spoon bowl
+    if (tiltProgress < 0.88) {
+      ctx.fillStyle = 'rgba(196, 174, 140, ' + (0.90 * (1 - tiltProgress * 0.72)).toFixed(3) + ')';
+      ctx.beginPath();
+      ctx.ellipse(-scale * 0.012, 0, scale * 0.040, scale * 0.027, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.restore();
+  };
+
+  SandRenderer.prototype._renderOverlay = function () {
+    var ctx = this.overlayCtx;
+    ctx.clearRect(0, 0, this.overlayCanvas.width, this.overlayCanvas.height);
+
+    ctx.save();
+    ctx.scale(this.dpr, this.dpr);
+
+    // 1. Falling sand grains
+    for (var i = 0; i < this.grains.length; i++) {
+      var g = this.grains[i];
+      var pt = this.trayToPx(g.u, g.v);
+      ctx.fillStyle = 'rgba(42, 32, 20, ' + (g.alpha * 0.45).toFixed(3) + ')';
+      ctx.beginPath();
+      ctx.arc(pt.x + 1, pt.y + 1.5, g.size, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = 'rgba(235, 219, 190, ' + g.alpha.toFixed(3) + ')';
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, g.size, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 2. Auto-spoon animation (entering -> pouring -> leaving)
+    var sp = this.sim.autoSpoon;
+    if (sp && sp.state !== 'idle') {
+      var edgeU = 1.06;
+      var edgeV = 0.98;
+      var curU = sp.u;
+      var curV = sp.v;
+      var tilt = 0;
+      var alpha = 1;
+
+      if (sp.state === 'entering') {
+        var tIn = 1 - Math.pow(1 - sp.phase, 3);
+        curU = edgeU + (sp.u - edgeU) * tIn;
+        curV = edgeV + (sp.v - edgeV) * tIn;
+        alpha = Math.min(1, sp.phase * 1.6);
+      } else if (sp.state === 'pouring') {
+        tilt = Math.sin(Math.min(1, sp.phase) * Math.PI);
+        if (Math.random() < 0.72) {
+          this.spawnPourGrains(sp.u, sp.v, 2);
+        }
+      } else if (sp.state === 'leaving') {
+        var tOut = sp.phase * sp.phase;
+        curU = sp.u + (edgeU - sp.u) * tOut;
+        curV = sp.v + (edgeV - sp.v) * tOut;
+        alpha = Math.max(0, 1 - sp.phase * 1.1);
+      }
+      this._drawSpoonSilhouette(ctx, curU, curV, tilt, alpha);
+    }
+
+    // 3. User cursor (carve ring or tilted spoon)
+    var ptr = this.pointer;
+    if (ptr.active) {
+      var rPtr = Math.hypot(ptr.u, ptr.v);
+      if (rPtr < 1.04) {
+        var isSpoon = ptr.tool === 'spoon';
+        if (isSpoon) {
+          var userTilt = ptr.down ? 0.78 : 0.08;
+          this._drawSpoonSilhouette(ctx, ptr.u, ptr.v, userTilt, 0.94);
+        } else {
+          var pPt = this.trayToPx(ptr.u, ptr.v);
+          var ringR = pPt.scale * (ptr.down ? 0.056 : 0.066);
+          ctx.strokeStyle = ptr.down ? 'rgba(244, 236, 224, 0.85)' : 'rgba(232, 223, 210, 0.55)';
+          ctx.lineWidth = 1.25;
+          ctx.beginPath();
+          ctx.arc(pPt.x, pPt.y, ringR, 0, Math.PI * 2);
+          ctx.stroke();
+
+          ctx.fillStyle = 'rgba(244, 236, 224, 0.75)';
+          ctx.beginPath();
+          ctx.arc(pPt.x, pPt.y, 1.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+
+    ctx.restore();
+  };
+
+  SandRenderer.prototype.render = function (timeSec) {
+    if (this.mode === 'webgl2') {
+      this._renderWebGL(timeSec);
+    } else if (this.mode === 'canvas2d') {
+      this._render2DFallback();
+    }
+    this._renderOverlay();
+  };
+
+  NS.SandRenderer = SandRenderer;
+})(typeof window !== 'undefined' ? window : globalThis);
