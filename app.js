@@ -32,7 +32,70 @@
     var whisperTimer = null;
     var hasInteracted = false;
 
+    // 1.8s restrained skippable intro reveal
+    var introVeil = document.getElementById('intro-veil');
+    var introFinished = false;
+    var introShowTimer = null;
+    var introDoneTimer = null;
+
+    function finishIntroImmediately() {
+      if (introFinished) return;
+      introFinished = true;
+      if (introShowTimer) clearTimeout(introShowTimer);
+      if (introDoneTimer) clearTimeout(introDoneTimer);
+      appEl.classList.remove('is-intro');
+      if (introVeil) {
+        introVeil.classList.add('is-leaving');
+        introVeil.classList.add('is-done');
+      }
+      window.removeEventListener('pointerdown', onIntroSkip, true);
+      window.removeEventListener('keydown', onIntroSkip, true);
+    }
+
+    function revealStage() {
+      if (introFinished) return;
+      introFinished = true;
+      appEl.classList.remove('is-intro');
+      if (introVeil) {
+        introVeil.classList.add('is-leaving');
+        introDoneTimer = setTimeout(function () {
+          introVeil.classList.add('is-done');
+        }, 860);
+      }
+      window.removeEventListener('pointerdown', onIntroSkip, true);
+      window.removeEventListener('keydown', onIntroSkip, true);
+    }
+
+    function onIntroSkip() {
+      finishIntroImmediately();
+    }
+
+    var prefersReducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (prefersReducedMotion || !introVeil) {
+      finishIntroImmediately();
+    } else {
+      window.addEventListener('pointerdown', onIntroSkip, true);
+      window.addEventListener('keydown', onIntroSkip, true);
+
+      var fontGate = document.fonts && document.fonts.ready
+        ? Promise.race([
+            document.fonts.ready,
+            new Promise(function (resolve) { setTimeout(resolve, 240); })
+          ])
+        : Promise.resolve();
+
+      fontGate.then(function () {
+        if (introFinished) return;
+        requestAnimationFrame(function () {
+          if (introFinished) return;
+          introVeil.classList.add('is-shown');
+          introShowTimer = setTimeout(revealStage, 880);
+        });
+      });
+    }
+
     function showWhisper(text, glow, durationMs) {
+      if (!whisperEl) return;
       if (whisperTimer) {
         clearTimeout(whisperTimer);
         whisperTimer = null;
@@ -53,6 +116,7 @@
     }
 
     function quietInitialWhisper() {
+      if (!whisperEl) return;
       if (!hasInteracted) {
         hasInteracted = true;
         setTimeout(function () {

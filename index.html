@@ -14,25 +14,18 @@
   <script src="app.js" defer></script>
 </head>
 <body>
-  <div id="app" class="app">
+  <div id="app" class="app is-intro">
+    <div id="intro-veil" class="intro-veil" aria-hidden="true">
+      <div class="intro-lockup">
+        <span class="intro-title">时间会治愈一切</span>
+        <span class="intro-sub">Time Heals Everything</span>
+      </div>
+    </div>
+
     <header class="hud-top">
       <div class="brand">
         <span class="brand-title">时间会治愈一切</span>
         <span class="brand-sub">Time Heals Everything</span>
-      </div>
-      <div class="top-actions">
-        <button id="btn-audio" class="icon-btn" type="button" aria-pressed="true" aria-label="声音开关" data-tooltip="沙粒音效" data-tooltip-pos="bottom">
-          <svg id="icon-audio-on" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M11 5L6 9H2v6h4l5 4V5z" />
-            <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
-            <path d="M18.5 5.5a9 9 0 0 1 0 13" />
-          </svg>
-          <svg id="icon-audio-off" class="hidden" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M11 5L6 9H2v6h4l5 4V5z" />
-            <line x1="22" y1="9" x2="16" y2="15" />
-            <line x1="16" y1="9" x2="22" y2="15" />
-          </svg>
-        </button>
       </div>
     </header>
 
@@ -41,7 +34,6 @@
         <canvas id="sand-webgl"></canvas>
         <canvas id="sand-overlay"></canvas>
       </div>
-      <p id="status-whisper" class="status-whisper">拖动压刻沙面 · 切换「添沙」倒沙填平</p>
     </main>
 
     <div id="imprint-drawer" class="imprint-drawer" aria-hidden="true">
@@ -144,6 +136,18 @@
           <path d="M12 5v9.5" />
           <path d="M4.5 14.5h15" />
           <path d="M7.5 18.5h9" opacity="0.52" />
+        </svg>
+      </button>
+      <button id="btn-audio" class="dock-icon-btn" type="button" aria-pressed="true" aria-label="声音开关" data-tooltip="沙粒音效">
+        <svg id="icon-audio-on" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M11 5L6 9H2v6h4l5 4V5z" />
+          <path d="M15.5 8.5a5 5 0 0 1 0 7" />
+          <path d="M18.5 5.5a9 9 0 0 1 0 13" />
+        </svg>
+        <svg id="icon-audio-off" class="hidden" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M11 5L6 9H2v6h4l5 4V5z" />
+          <line x1="22" y1="9" x2="16" y2="15" />
+          <line x1="16" y1="9" x2="22" y2="15" />
         </svg>
       </button>
     </nav>

@@ -47,7 +47,74 @@ body {
   background: #030304;
 }
 
-/* Top HUD */
+/* Restrained Intro Reveal */
+.intro-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 35;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #030304;
+  opacity: 1;
+  transition: opacity 0.78s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.intro-veil.is-leaving {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.intro-veil.is-done {
+  display: none;
+}
+
+.intro-lockup {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 8px;
+  opacity: 0;
+  transform: translateY(8px);
+  transition:
+    opacity 0.65s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.75s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.intro-veil.is-shown .intro-lockup {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.intro-veil.is-leaving .intro-lockup {
+  opacity: 0;
+  transform: translateY(-20px);
+  transition:
+    opacity 0.65s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.85s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.intro-title {
+  font-family: "ZCOOL XiaoWei", "Noto Serif SC", "Songti SC", "STSong", "PingFang SC", serif;
+  font-size: clamp(22px, 3vw, 28px);
+  font-weight: 400;
+  letter-spacing: 0.24em;
+  line-height: 1.25;
+  color: #ece4d7;
+}
+
+.intro-sub {
+  font-family: "Cormorant Garamond", Georgia, "Times New Roman", serif;
+  font-style: italic;
+  font-size: clamp(13px, 1.6vw, 15px);
+  font-weight: 500;
+  letter-spacing: 0.18em;
+  line-height: 1.15;
+  color: #948b7e;
+}
+
+/* Top HUD (Centered Vertical Symmetry) */
 .hud-top {
   position: fixed;
   top: 0;
@@ -56,28 +123,41 @@ body {
   z-index: 20;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 18px 24px;
+  justify-content: center;
+  padding: 18px 24px 0;
   pointer-events: none;
-  transition: opacity 0.35s ease;
+  opacity: 0.58;
+  transform: translateY(0);
+  transition: opacity 0.6s ease, transform 0.85s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.app.is-intro .hud-top {
+  opacity: 0;
+  transform: translateY(6px);
+}
+
+.hud-top:hover {
+  opacity: 0.9;
 }
 
 .app.is-interacting .hud-top {
-  opacity: 0.36;
+  opacity: 0.16;
 }
 
 .brand {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
+  align-items: center;
+  text-align: center;
   gap: 3px;
+  pointer-events: auto;
 }
 
 .brand-title {
   font-family: "ZCOOL XiaoWei", "Noto Serif SC", "Songti SC", "STSong", "PingFang SC", serif;
-  font-size: 19px;
+  font-size: 17px;
   font-weight: 400;
-  letter-spacing: 0.16em;
+  letter-spacing: 0.20em;
   line-height: 1.2;
   color: #e9e1d4;
 }
@@ -85,73 +165,11 @@ body {
 .brand-sub {
   font-family: "Cormorant Garamond", Georgia, "Times New Roman", serif;
   font-style: italic;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 500;
-  letter-spacing: 0.14em;
+  letter-spacing: 0.16em;
   line-height: 1.1;
   color: #8f8679;
-}
-
-.top-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  pointer-events: auto;
-}
-
-.pill-btn,
-.icon-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  height: 32px;
-  padding: 0 12px;
-  border-radius: 999px;
-  border: 1px solid var(--hairline);
-  background: var(--glass);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  color: var(--ink-muted);
-  font-size: 12px;
-  letter-spacing: 0.04em;
-  cursor: pointer;
-  transition: color 0.2s ease, border-color 0.2s ease, background 0.2s ease;
-}
-
-.icon-btn {
-  width: 32px;
-  padding: 0;
-  justify-content: center;
-}
-
-.pill-btn:hover,
-.icon-btn:hover {
-  color: var(--ink);
-  border-color: var(--hairline-strong);
-  background: var(--glass-hover);
-}
-
-.pill-btn[aria-pressed="true"] {
-  color: var(--accent);
-  border-color: rgba(233, 223, 208, 0.28);
-  background: var(--accent-bg);
-}
-
-.pill-btn .dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--ink-faint);
-  transition: background 0.25s ease, box-shadow 0.25s ease;
-}
-
-.pill-btn[aria-pressed="true"] .dot {
-  background: #ece2d1;
-  box-shadow: 0 0 8px rgba(236, 226, 209, 0.7);
-}
-
-.icon-btn[aria-pressed="true"] {
-  color: var(--ink);
 }
 
 /* Central circular sand stage */
@@ -161,13 +179,23 @@ body {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  margin-top: -18px;
+  margin-top: 8px;
+  opacity: 1;
+  transform: scale(1);
+  transition:
+    opacity 0.85s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.95s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.app.is-intro .stage-wrap {
+  opacity: 0;
+  transform: scale(0.965);
 }
 
 .stage {
   position: relative;
-  width: min(82vw, 72vh, 720px);
-  height: min(82vw, 72vh, 720px);
+  width: min(78vw, 68vh, 680px);
+  height: min(78vw, 68vh, 680px);
   border-radius: 50%;
   touch-action: none;
   cursor: none;
@@ -187,30 +215,6 @@ body {
 
 #sand-overlay {
   pointer-events: none;
-}
-
-.status-whisper {
-  position: absolute;
-  bottom: -28px;
-  left: 50%;
-  transform: translateX(-50%);
-  margin: 0;
-  white-space: nowrap;
-  font-size: 11.5px;
-  letter-spacing: 0.08em;
-  color: var(--ink-muted);
-  opacity: 0.78;
-  pointer-events: none;
-  transition: opacity 0.55s ease, color 0.35s ease;
-}
-
-.status-whisper.is-quiet {
-  opacity: 0;
-}
-
-.status-whisper.is-glow {
-  color: #f0e7d8;
-  opacity: 0.92;
 }
 
 /* Floating Imprint Drawer */
@@ -381,7 +385,13 @@ body {
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
   box-shadow: 0 10px 32px rgba(0, 0, 0, 0.55);
-  transition: opacity 0.35s ease;
+  transition: opacity 0.65s ease, transform 0.85s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.app.is-intro .dock {
+  opacity: 0;
+  transform: translateX(-50%) translateY(8px);
+  pointer-events: none;
 }
 
 .app.is-interacting .dock {
@@ -422,6 +432,10 @@ body {
   width: 30px;
   padding: 0;
   color: #9e9588;
+}
+
+#btn-audio[aria-pressed="false"] {
+  opacity: 0.5;
 }
 
 .seg-btn svg,
@@ -542,20 +556,20 @@ body {
 
 @media (max-width: 600px) {
   .hud-top {
-    padding: 14px 16px;
+    padding: 14px 16px 0;
   }
   .brand-title {
-    font-size: 16px;
+    font-size: 15.5px;
   }
   .brand-sub {
-    font-size: 11.5px;
+    font-size: 11px;
   }
   .stage-wrap {
-    margin-top: -10px;
+    margin-top: 6px;
   }
   .stage {
-    width: min(92vw, 66vh);
-    height: min(92vw, 66vh);
+    width: min(90vw, 62vh);
+    height: min(90vw, 62vh);
   }
   .dock {
     bottom: 14px;
@@ -571,5 +585,17 @@ body {
   }
   .imprint-drawer {
     bottom: 68px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .intro-veil {
+    display: none !important;
+  }
+  .app.is-intro .hud-top,
+  .app.is-intro .stage-wrap,
+  .app.is-intro .dock {
+    opacity: 1;
+    transform: none;
   }
 }
