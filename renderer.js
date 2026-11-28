@@ -575,11 +575,11 @@
     ctx.rotate(angle);
     if (hasFilter) ctx.filter = 'blur(1.6px)';
 
-    // Tapered translucent white handle fading gently toward shadowed hand
+    // Tapered translucent white handle fading smoothly into transparency
     var handleGrad = ctx.createLinearGradient(scale * 0.06, 0, scale * 0.56, 0);
-    handleGrad.addColorStop(0, 'rgba(226, 222, 215, 0.90)');
-    handleGrad.addColorStop(0.55, 'rgba(176, 171, 164, 0.72)');
-    handleGrad.addColorStop(1, 'rgba(54, 52, 50, 0.04)');
+    handleGrad.addColorStop(0, 'rgba(228, 224, 218, 0.92)');
+    handleGrad.addColorStop(0.55, 'rgba(216, 212, 206, 0.56)');
+    handleGrad.addColorStop(1, 'rgba(210, 206, 200, 0.0)');
 
     ctx.fillStyle = handleGrad;
     ctx.beginPath();
@@ -628,24 +628,6 @@
       ctx.ellipse(-scale * 0.016, 0, scale * 0.042, scale * 0.027, 0, 0, Math.PI * 2);
       ctx.fill();
     }
-    ctx.restore();
-
-    // Layer 3: Soft out-of-focus foreground fingertip / hand silhouette on handle
-    ctx.save();
-    ctx.translate(pt.x, pt.y);
-    ctx.rotate(angle);
-    if (hasFilter) ctx.filter = 'blur(4.5px)';
-    var handGrad = ctx.createLinearGradient(scale * 0.24, 0, scale * 0.72, 0);
-    handGrad.addColorStop(0, 'rgba(12, 10, 10, 0.46)');
-    handGrad.addColorStop(0.65, 'rgba(8, 7, 7, 0.54)');
-    handGrad.addColorStop(1, 'rgba(3, 3, 4, 0.0)');
-    ctx.fillStyle = handGrad;
-    ctx.beginPath();
-    ctx.ellipse(scale * 0.44, scale * 0.012, scale * 0.22, scale * 0.088, 0.14, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.ellipse(scale * 0.36, -scale * 0.036, scale * 0.13, scale * 0.048, -0.18, 0, Math.PI * 2);
-    ctx.fill();
     ctx.restore();
 
     ctx.restore();
