@@ -66,6 +66,13 @@
     this.onSmoothed = typeof options.onSmoothed === 'function' ? options.onSmoothed : null;
 
     this.activeStamp = null;
+    this.openingSpoon = {
+      active: false,
+      phase: 0,
+      duration: 1.05,
+      u: 0.23,
+      v: 0.14
+    };
     this.autoSpoonEnabled = false;
     this.autoSpoon = {
       timer: 1.8,
@@ -115,10 +122,21 @@
     this.totalBladeLoad = 0;
   };
 
+  SandSimulation.prototype.triggerOpeningSpoon = function () {
+    this.openingSpoon.active = true;
+    this.openingSpoon.phase = 0;
+    this.openingSpoon.u = 0.23;
+    this.openingSpoon.v = 0.14;
+  };
+
   SandSimulation.prototype.applyPreset = function (name) {
     var N = this.N;
     this.clearBladeLoad();
     this.activeStamp = null;
+    if (name !== 'sad') {
+      this.openingSpoon.active = false;
+      this.openingSpoon.phase = 0;
+    }
     this.smoothedNotified = false;
     this.hadSignificantDepression = false;
 
@@ -511,6 +529,8 @@
     if (!hasInk) return false;
 
     // Freshly sweep/level prior deep marks so stamped mood text reads clearly
+    this.openingSpoon.active = false;
+    this.openingSpoon.phase = 0;
     for (var k = 0; k < N * N; k++) {
       if (this.insideMask[k]) {
         this.baseH[k] *= 0.12;
@@ -995,6 +1015,13 @@
 
   SandSimulation.prototype.step = function (dt) {
     dt = clamp(dt, 0.001, 0.05);
+    if (this.openingSpoon.active) {
+      this.openingSpoon.phase += dt / this.openingSpoon.duration;
+      if (this.openingSpoon.phase >= 1.0) {
+        this.openingSpoon.active = false;
+        this.openingSpoon.phase = 1.0;
+      }
+    }
     this._updateActiveStamp(dt);
     this._updateAutoSpoon(dt);
     this._stepBlade(dt);

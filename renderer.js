@@ -545,71 +545,108 @@
   SandRenderer.prototype._drawSpoonSilhouette = function (ctx, targetU, targetV, tiltProgress, opacity) {
     var pt = this.trayToPx(targetU, targetV);
     var scale = pt.scale;
+    var hasFilter = 'filter' in ctx;
+    var angle = 0.84 - tiltProgress * 0.24; // Points toward bottom-right corner (+u, +v) like video
+
     ctx.save();
-    ctx.translate(pt.x, pt.y);
-    // Angled from bottom-right like the reference video
-    ctx.rotate(-0.62 - tiltProgress * 0.36);
     ctx.globalAlpha = opacity;
 
-    // Soft cast shadow onto sand below
+    // Layer 1: Soft diffused cast shadow onto sand below
     ctx.save();
-    ctx.translate(scale * 0.015, scale * 0.042);
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.32)';
+    ctx.translate(pt.x + scale * 0.012, pt.y + scale * 0.052);
+    ctx.rotate(angle);
+    if (hasFilter) ctx.filter = 'blur(7px)';
+    ctx.fillStyle = 'rgba(10, 7, 5, 0.30)';
     ctx.beginPath();
-    ctx.ellipse(0, 0, scale * 0.068, scale * 0.048, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, 0, scale * 0.092, scale * 0.060, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.beginPath();
-    ctx.moveTo(scale * 0.05, -scale * 0.012);
-    ctx.lineTo(scale * 0.44, -scale * 0.024);
-    ctx.lineTo(scale * 0.44, scale * 0.024);
-    ctx.lineTo(scale * 0.05, scale * 0.012);
+    ctx.moveTo(scale * 0.065, -scale * 0.014);
+    ctx.lineTo(scale * 0.56, -scale * 0.032);
+    ctx.lineTo(scale * 0.56, scale * 0.032);
+    ctx.lineTo(scale * 0.065, scale * 0.014);
     ctx.closePath();
     ctx.fill();
     ctx.restore();
 
-    // Tapered white plastic/ceramic handle fading gently into ambient shadow near edge
-    var handleGrad = ctx.createLinearGradient(scale * 0.04, 0, scale * 0.46, 0);
-    handleGrad.addColorStop(0, 'rgba(222, 218, 212, 0.94)');
-    handleGrad.addColorStop(0.55, 'rgba(176, 172, 166, 0.78)');
-    handleGrad.addColorStop(1, 'rgba(72, 70, 68, 0.12)');
+    // Layer 2: Out-of-focus foreground underlit ceramic spoon bowl + tapered neck
+    ctx.save();
+    ctx.translate(pt.x, pt.y);
+    ctx.rotate(angle);
+    if (hasFilter) ctx.filter = 'blur(1.6px)';
+
+    // Tapered translucent white handle fading gently toward shadowed hand
+    var handleGrad = ctx.createLinearGradient(scale * 0.06, 0, scale * 0.56, 0);
+    handleGrad.addColorStop(0, 'rgba(226, 222, 215, 0.90)');
+    handleGrad.addColorStop(0.55, 'rgba(176, 171, 164, 0.72)');
+    handleGrad.addColorStop(1, 'rgba(54, 52, 50, 0.04)');
 
     ctx.fillStyle = handleGrad;
     ctx.beginPath();
-    ctx.moveTo(scale * 0.045, -scale * 0.011);
-    ctx.lineTo(scale * 0.46, -scale * 0.022);
-    ctx.lineTo(scale * 0.46, scale * 0.022);
-    ctx.lineTo(scale * 0.045, scale * 0.011);
+    ctx.moveTo(scale * 0.068, -scale * 0.013);
+    ctx.lineTo(scale * 0.56, -scale * 0.025);
+    ctx.lineTo(scale * 0.56, scale * 0.025);
+    ctx.lineTo(scale * 0.068, scale * 0.013);
     ctx.closePath();
     ctx.fill();
 
-    // Spoon bowl with concave shadow & specular lip
-    var bowlGrad = ctx.createRadialGradient(
-      scale * 0.014, scale * 0.012, scale * 0.008,
-      -scale * 0.012, -scale * 0.006, scale * 0.078
-    );
-    bowlGrad.addColorStop(0, 'rgba(246, 244, 240, 0.96)');
-    bowlGrad.addColorStop(0.55, 'rgba(210, 204, 196, 0.94)');
-    bowlGrad.addColorStop(1, 'rgba(154, 148, 140, 0.92)');
-
-    ctx.fillStyle = bowlGrad;
+    // Teardrop bowl outer shell with bright LED underlit rim bounce
     ctx.beginPath();
-    ctx.ellipse(0, 0, scale * 0.068, scale * 0.046, 0, 0, Math.PI * 2);
+    ctx.moveTo(scale * 0.086, 0);
+    ctx.bezierCurveTo(scale * 0.072, -scale * 0.052, -scale * 0.042, -scale * 0.068, -scale * 0.092, 0);
+    ctx.bezierCurveTo(-scale * 0.042, scale * 0.068, scale * 0.072, scale * 0.052, scale * 0.086, 0);
+    ctx.closePath();
+
+    var rimGrad = ctx.createRadialGradient(
+      -scale * 0.022, -scale * 0.008, scale * 0.010,
+      0, 0, scale * 0.096
+    );
+    rimGrad.addColorStop(0, 'rgba(222, 216, 208, 0.92)');
+    rimGrad.addColorStop(0.68, 'rgba(238, 234, 226, 0.94)');
+    rimGrad.addColorStop(1, 'rgba(182, 178, 170, 0.88)');
+    ctx.fillStyle = rimGrad;
     ctx.fill();
 
-    // Inner concave shading & rim highlight
-    ctx.strokeStyle = 'rgba(255, 252, 248, 0.42)';
-    ctx.lineWidth = Math.max(1, scale * 0.004);
+    // Concave shadowed inner bowl hollow (matches camera-facing shadow inside spoon)
+    var hollowGrad = ctx.createRadialGradient(
+      -scale * 0.005, 0, scale * 0.006,
+      0, 0, scale * 0.072
+    );
+    hollowGrad.addColorStop(0, 'rgba(66, 54, 42, 0.72)');
+    hollowGrad.addColorStop(0.62, 'rgba(128, 114, 98, 0.56)');
+    hollowGrad.addColorStop(1, 'rgba(220, 214, 205, 0.0)');
+    ctx.fillStyle = hollowGrad;
     ctx.beginPath();
-    ctx.ellipse(0, 0, scale * 0.066, scale * 0.044, 0, Math.PI * 0.9, Math.PI * 1.9);
-    ctx.stroke();
+    ctx.ellipse(-scale * 0.006, 0, scale * 0.068, scale * 0.042, 0, 0, Math.PI * 2);
+    ctx.fill();
 
-    // Sand scoop nestled inside the spoon bowl
-    if (tiltProgress < 0.88) {
-      ctx.fillStyle = 'rgba(196, 174, 140, ' + (0.90 * (1 - tiltProgress * 0.72)).toFixed(3) + ')';
+    // Fine sand pinch nestled in the spoon hollow
+    if (tiltProgress < 0.86) {
+      var sandAlpha = (0.86 * (1 - tiltProgress * 0.76)).toFixed(3);
+      ctx.fillStyle = 'rgba(196, 176, 144, ' + sandAlpha + ')';
       ctx.beginPath();
-      ctx.ellipse(-scale * 0.012, 0, scale * 0.040, scale * 0.027, 0, 0, Math.PI * 2);
+      ctx.ellipse(-scale * 0.016, 0, scale * 0.042, scale * 0.027, 0, 0, Math.PI * 2);
       ctx.fill();
     }
+    ctx.restore();
+
+    // Layer 3: Soft out-of-focus foreground fingertip / hand silhouette on handle
+    ctx.save();
+    ctx.translate(pt.x, pt.y);
+    ctx.rotate(angle);
+    if (hasFilter) ctx.filter = 'blur(4.5px)';
+    var handGrad = ctx.createLinearGradient(scale * 0.24, 0, scale * 0.72, 0);
+    handGrad.addColorStop(0, 'rgba(12, 10, 10, 0.46)');
+    handGrad.addColorStop(0.65, 'rgba(8, 7, 7, 0.54)');
+    handGrad.addColorStop(1, 'rgba(3, 3, 4, 0.0)');
+    ctx.fillStyle = handGrad;
+    ctx.beginPath();
+    ctx.ellipse(scale * 0.44, scale * 0.012, scale * 0.22, scale * 0.088, 0.14, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.ellipse(scale * 0.36, -scale * 0.036, scale * 0.13, scale * 0.048, -0.18, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
 
     ctx.restore();
   };
@@ -636,11 +673,13 @@
       ctx.fill();
     }
 
-    // 2. Auto-spoon animation (entering -> pouring -> leaving)
+    // 2. Opening 0:00-0:01 spoon withdrawal animation (or active auto-spoon)
     var sp = this.sim.autoSpoon;
+    var osp = this.sim.openingSpoon;
+    var edgeU = 1.10;
+    var edgeV = 1.04;
+
     if (sp && sp.state !== 'idle') {
-      var edgeU = 1.06;
-      var edgeV = 0.98;
       var curU = sp.u;
       var curV = sp.v;
       var tilt = 0;
@@ -663,6 +702,18 @@
         alpha = Math.max(0, 1 - sp.phase * 1.1);
       }
       this._drawSpoonSilhouette(ctx, curU, curV, tilt, alpha);
+    } else if (osp && osp.active) {
+      var hold = 0.18;
+      var tLeave = osp.phase <= hold ? 0 : (osp.phase - hold) / (1 - hold);
+      var easeOut = tLeave * tLeave;
+      var oU = osp.u + (edgeU - osp.u) * easeOut;
+      var oV = osp.v + (edgeV - osp.v) * easeOut;
+      var oAlpha = osp.phase <= hold ? 0.94 : Math.max(0, 0.94 * (1 - tLeave * 1.08));
+      var oTilt = osp.phase <= hold ? 0.28 : 0.28 * (1 - tLeave);
+      if (osp.phase < 0.24 && Math.random() < 0.45) {
+        this.spawnPourGrains(osp.u, osp.v, 1);
+      }
+      this._drawSpoonSilhouette(ctx, oU, oV, oTilt, oAlpha);
     }
 
     // 3. User cursor (carve ring or tilted spoon)
