@@ -223,6 +223,11 @@
     var N = this.N;
     this.clearBladeLoad();
     this.activeStamp = null;
+    this.autoSpoon.state = 'idle';
+    this.autoSpoon.phase = 0;
+    if (this.autoSpoonEnabled) {
+      this.autoSpoon.timer = 1.6;
+    }
     if (name !== 'sad') {
       this.openingSpoon.active = false;
       this.openingSpoon.phase = 0;
@@ -716,16 +721,30 @@
 
     if (!hasInk) return false;
 
-    // Freshly sweep/level prior deep marks so stamped mood text reads clearly
+    // Freshly level entire sand bed so prior patterns leave zero ghost silhouette behind stamped text
     this.openingSpoon.active = false;
     this.openingSpoon.phase = 0;
-    for (var k = 0; k < N * N; k++) {
-      if (this.insideMask[k]) {
-        this.baseH[k] *= 0.12;
-        this.grooveMask[k] = 0.85;
+    this.autoSpoon.state = 'idle';
+    this.autoSpoon.phase = 0;
+    if (this.autoSpoonEnabled) {
+      this.autoSpoon.timer = 1.6;
+    }
+    for (var y3 = 0; y3 < N; y3++) {
+      var row3 = y3 * N;
+      for (var x3 = 0; x3 < N; x3++) {
+        var k = row3 + x3;
+        if (this.insideMask[k]) {
+          this.baseH[k] = (hash2(x3, y3) - 0.5) * 0.004;
+          this.grooveMask[k] = 0.92;
+        } else {
+          this.baseH[k] = 0;
+          this.grooveMask[k] = 0;
+        }
       }
     }
     this.clearBladeLoad();
+    this._composeRenderHeight();
+    this._measureAndPack();
 
     this.activeStamp = {
       target: target,

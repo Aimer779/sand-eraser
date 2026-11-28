@@ -141,6 +141,7 @@
     var renderer = new NS.SandRenderer(webglCanvas, overlayCanvas, sim);
 
     var currentTool = 'carve';
+    var lastImprint = { type: 'preset', value: 'laugh', label: '大笑' };
     var speedOptions = [0.5, 1.0, 2.0];
     var speedIdx = 1;
     var pointerState = {
@@ -220,6 +221,7 @@
       audio.unlock();
       var ok = sim.imprintText(text);
       if (ok) {
+        lastImprint = { type: 'text', value: text, label: text };
         audio.triggerStamp();
         quietInitialWhisper();
         setDrawerOpen(false);
@@ -378,6 +380,7 @@
         var text = this.getAttribute('data-text');
         if (preset) {
           var presetLabel = this.textContent ? this.textContent.trim() : '';
+          lastImprint = { type: 'preset', value: preset, label: presetLabel || preset };
           sim.applyPreset(preset);
           audio.triggerStamp();
           setDrawerOpen(false);
@@ -405,9 +408,15 @@
 
     btnResetSad.addEventListener('click', function () {
       audio.unlock();
-      sim.applyPreset('laugh');
-      audio.triggerStamp();
-      showWhisper('已重演开场图案', false, 2000);
+      if (lastImprint.type === 'text') {
+        sim.imprintText(lastImprint.value);
+        audio.triggerStamp();
+        showWhisper('已重演「' + lastImprint.value + '」', false, 2000);
+      } else {
+        sim.applyPreset(lastImprint.value);
+        audio.triggerStamp();
+        showWhisper('已重演「' + lastImprint.label + '」', false, 2000);
+      }
     });
 
     btnFlatten.addEventListener('click', function () {
@@ -575,6 +584,9 @@
         return submitImprintText(txt);
       },
       applyPreset: function (name) {
+        if (name && name !== 'flat') {
+          lastImprint = { type: 'preset', value: name, label: name };
+        }
         sim.applyPreset(name);
       },
       setAutoSpoon: setAutoSpoon,
