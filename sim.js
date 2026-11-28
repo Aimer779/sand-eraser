@@ -130,6 +130,95 @@
     this.openingSpoon.v = 0.14;
   };
 
+  SandSimulation.prototype._stampContourStrokes = function (strokes, mapX, mapY) {
+    var N = this.N;
+    var segments = [];
+    for (var si = 0; si < strokes.length; si++) {
+      var st = strokes[si];
+      var pts = st.pts;
+      if (!pts || pts.length < 2) continue;
+
+      // Catmull-Rom subdivision for smooth organic silhouettes
+      var dense = [];
+      var closed = !!st.closed;
+      var count = pts.length;
+      var segTotal = closed ? count : count - 1;
+      var steps = 4;
+
+      for (var i = 0; i < segTotal; i++) {
+        var p0 = pts[closed ? (i - 1 + count) % count : Math.max(0, i - 1)];
+        var p1 = pts[i];
+        var p2 = pts[(i + 1) % count];
+        var p3 = pts[closed ? (i + 2) % count : Math.min(count - 1, i + 2)];
+        for (var j = 0; j < steps; j++) {
+          var t = j / steps;
+          var t2 = t * t;
+          var t3 = t2 * t;
+          var x = 0.5 * ((2 * p1[0]) + (-p0[0] + p2[0]) * t + (2 * p0[0] - 5 * p1[0] + 4 * p2[0] - p3[0]) * t2 + (-p0[0] + 3 * p1[0] - 3 * p2[0] + p3[0]) * t3);
+          var y = 0.5 * ((2 * p1[1]) + (-p0[1] + p2[1]) * t + (2 * p0[1] - 5 * p1[1] + 4 * p2[1] - p3[1]) * t2 + (-p0[1] + 3 * p1[1] - 3 * p2[1] + p3[1]) * t3);
+          dense.push([mapX(x), mapY(y)]);
+        }
+      }
+      var lastPt = closed ? pts[0] : pts[count - 1];
+      dense.push([mapX(lastPt[0]), mapY(lastPt[1])]);
+
+      var halfW = st.width || 0.018;
+      var depth = st.depth || 0.52;
+      for (var d = 0; d < dense.length - 1; d++) {
+        var a = dense[d];
+        var b = dense[d + 1];
+        segments.push({
+          ax: a[0], ay: a[1],
+          bx: b[0], by: b[1],
+          dx: b[0] - a[0], dy: b[1] - a[1],
+          lenSq: (b[0] - a[0]) * (b[0] - a[0]) + (b[1] - a[1]) * (b[1] - a[1]),
+          w: halfW,
+          depth: depth,
+          minU: Math.min(a[0], b[0]) - halfW * 1.6,
+          maxU: Math.max(a[0], b[0]) + halfW * 1.6,
+          minV: Math.min(a[1], b[1]) - halfW * 1.6,
+          maxV: Math.max(a[1], b[1]) + halfW * 1.6
+        });
+      }
+    }
+
+    for (var y = 0; y < N; y++) {
+      var v = this.vCoord[y];
+      var row = y * N;
+      for (var x = 0; x < N; x++) {
+        var idx = row + x;
+        if (!this.insideMask[idx]) continue;
+        var r = this.radiusGrid[idx];
+        if (r < this.hubClearRadius + 0.012 || r > 0.96) continue;
+        var u = this.uCoord[x];
+
+        var bestGroove = 0;
+        var bestLip = 0;
+        for (var k = 0; k < segments.length; k++) {
+          var sg = segments[k];
+          if (u < sg.minU || u > sg.maxU || v < sg.minV || v > sg.maxV) continue;
+          var proj = sg.lenSq > 1e-8 ? clamp(((u - sg.ax) * sg.dx + (v - sg.ay) * sg.dy) / sg.lenSq, 0, 1) : 0;
+          var dist = Math.hypot(u - (sg.ax + sg.dx * proj), v - (sg.ay + sg.dy * proj));
+          if (dist < sg.w) {
+            var g = Math.pow(smoothstep(sg.w, 0, dist), 0.72) * sg.depth;
+            if (g > bestGroove) bestGroove = g;
+          } else if (dist < sg.w * 1.55) {
+            var rimT = (dist - sg.w) / (sg.w * 0.55);
+            var lip = Math.sin(rimT * Math.PI) * 0.032;
+            if (lip > bestLip) bestLip = lip;
+          }
+        }
+
+        if (bestGroove > 0.005) {
+          this.baseH[idx] = -bestGroove;
+          this.grooveMask[idx] = 0.08;
+        } else if (bestLip > 0.002 && this.baseH[idx] >= 0) {
+          this.baseH[idx] = Math.min(0.08, this.baseH[idx] + bestLip);
+        }
+      }
+    }
+  };
+
   SandSimulation.prototype.applyPreset = function (name) {
     var N = this.N;
     this.clearBladeLoad();
@@ -258,6 +347,9 @@
             h = -arcMask * arcEnv * 0.46 + (hash2(x, y) - 0.5) * 0.005;
             if (arcMask * arcEnv > 0.08) groove = 0.14;
           }
+        } else if (name === 'laugh') {
+          h = (hash2(x, y) - 0.5) * 0.005;
+          groove = 0.85;
         } else {
           // 'flat'
           h = (hash2(x, y) - 0.5) * 0.004;
@@ -274,6 +366,47 @@
       }
     }
 
+    if (name === 'laugh') {
+      var laughStrokes = [
+        // Crown, hunched back, right hip & outer right leg
+        { width: 0.020, depth: 0.52, pts: [[0.142, 0.258], [0.106, 0.210], [0.088, 0.172], [0.105, 0.110], [0.155, 0.048], [0.245, 0.014], [0.355, 0.018], [0.465, 0.065], [0.605, 0.135], [0.735, 0.215], [0.835, 0.335], [0.918, 0.460], [0.968, 0.560], [0.990, 0.665], [0.965, 0.780], [0.914, 0.862], [0.892, 0.905], [0.925, 0.975]] },
+        // Left jaw, bent left arm & hip
+        { width: 0.020, depth: 0.52, pts: [[0.142, 0.258], [0.140, 0.300], [0.115, 0.350], [0.082, 0.420], [0.056, 0.515], [0.058, 0.595], [0.098, 0.665], [0.175, 0.732], [0.265, 0.795]] },
+        // Left leg outer
+        { width: 0.019, depth: 0.50, pts: [[0.282, 0.855], [0.258, 0.915], [0.228, 0.975]] },
+        // Inner legs & lower belly arch
+        { width: 0.019, depth: 0.50, pts: [[0.462, 0.975], [0.492, 0.920], [0.495, 0.875], [0.585, 0.888], [0.652, 0.892], [0.648, 0.975]] },
+        // Squinting laughing eyes
+        { width: 0.017, depth: 0.58, pts: [[0.090, 0.188], [0.128, 0.198], [0.155, 0.212]] },
+        { width: 0.017, depth: 0.58, pts: [[0.254, 0.174], [0.296, 0.138], [0.348, 0.144]] },
+        // Wide-open laughing mouth contour + upper teeth + tongue
+        { width: 0.017, depth: 0.58, closed: true, pts: [[0.172, 0.266], [0.252, 0.246], [0.336, 0.220], [0.356, 0.258], [0.344, 0.320], [0.304, 0.372], [0.242, 0.352], [0.196, 0.305]] },
+        { width: 0.013, depth: 0.46, pts: [[0.195, 0.270], [0.262, 0.256], [0.332, 0.236]] },
+        { width: 0.013, depth: 0.46, pts: [[0.248, 0.346], [0.285, 0.318], [0.322, 0.324]] },
+        // Inner arm creases
+        { width: 0.016, depth: 0.48, pts: [[0.184, 0.435], [0.196, 0.535], [0.215, 0.625], [0.236, 0.675]] },
+        { width: 0.015, depth: 0.44, pts: [[0.095, 0.522], [0.148, 0.528], [0.192, 0.526]] },
+        { width: 0.016, depth: 0.48, pts: [[0.618, 0.435], [0.655, 0.515], [0.625, 0.585], [0.545, 0.642], [0.470, 0.675]] },
+        { width: 0.016, depth: 0.48, pts: [[0.735, 0.555], [0.705, 0.655], [0.625, 0.728], [0.515, 0.768]] },
+        // Clasped hands on belly (clean contours)
+        { width: 0.014, depth: 0.46, pts: [[0.238, 0.682], [0.298, 0.662], [0.344, 0.684], [0.312, 0.706]] },
+        { width: 0.013, depth: 0.44, pts: [[0.285, 0.732], [0.365, 0.740]] },
+        { width: 0.013, depth: 0.44, pts: [[0.278, 0.768], [0.362, 0.776]] },
+        { width: 0.013, depth: 0.44, pts: [[0.256, 0.796], [0.332, 0.815]] },
+        { width: 0.014, depth: 0.46, pts: [[0.482, 0.676], [0.422, 0.656], [0.386, 0.678], [0.415, 0.702]] },
+        { width: 0.013, depth: 0.44, pts: [[0.492, 0.724], [0.398, 0.726]] },
+        { width: 0.013, depth: 0.44, pts: [[0.498, 0.758], [0.396, 0.762]] },
+        { width: 0.013, depth: 0.44, pts: [[0.488, 0.788], [0.412, 0.798]] },
+        // Lower belly crease
+        { width: 0.015, depth: 0.42, pts: [[0.305, 0.858], [0.475, 0.880], [0.648, 0.855]] }
+      ];
+      this._stampContourStrokes(
+        laughStrokes,
+        function (px) { return (px - 0.50) * 1.18; },
+        function (py) { return (py - 0.50) * 1.38; }
+      );
+    }
+
     // Keep central hub clear
     if (name === 'flat') {
       this.autoSpoon.state = 'idle';
@@ -286,7 +419,7 @@
     }
 
     // Gentle initial slumping so walls look natural immediately
-    this._slumpPass(0.24, 0.044);
+    this._slumpPass(name === 'laugh' ? 0.16 : 0.24, name === 'laugh' ? 0.066 : 0.044);
     this._measureAndPack();
   };
 
