@@ -124,22 +124,26 @@
     float slopeScale = 17.5;
     vec3 N = normalize(vec3(-dhdu * slopeScale, -dhdv * slopeScale, 1.0));
 
-    // Multi-scale quartz grain + concentric brushed blade grooves
-    vec2 grainCoord = p * 235.0;
-    float g1 = hash12(floor(grainCoord));
-    float g2 = hash12(floor(p * 115.0 + vec2(17.3, 41.9)));
-    vec2 gVec = hash22(floor(grainCoord)) - 0.5;
+    // Multi-scale organic quartz grain (dual-frequency rotated lattice + continuous mineral drift)
+    vec2 grainCoordA = p * 390.0;
+    vec2 pRot = mat2(0.80, -0.60, 0.60, 0.80) * p;
+    vec2 grainCoordB = pRot * 640.0;
+    float gA = hash12(floor(grainCoordA));
+    float gB = hash12(floor(grainCoordB + vec2(37.1, 19.7)));
+    float gDrift = valueNoise(p * 34.0) * 0.62 + valueNoise(p * 82.0) * 0.38;
+    vec2 gVec = (hash22(floor(grainCoordA)) - 0.5) * 0.65 + (hash22(floor(grainCoordB)) - 0.5) * 0.35;
 
-    // Concentric fine rings swept by blade
-    float ringWave = sin(r * 460.0 + valueNoise(p * 36.0) * 1.4) * 0.5 + 0.5;
-    float ringFine = sin(r * 920.0) * 0.5 + 0.5;
-    float concentric = mix(ringWave, ringFine, 0.45) * grooveMask;
+    // Ultra-subtle organic concentric sweep whisper (no vinyl-record stripes)
+    float ringNoise = valueNoise(p * 18.0);
+    float ringWave = sin(r * 340.0 + ringNoise * 2.2) * 0.5 + 0.5;
+    float ringMicro = sin(r * 710.0 + valueNoise(p * 42.0) * 1.8) * 0.5 + 0.5;
+    float concentric = mix(ringWave, ringMicro, 0.5) * grooveMask * (0.45 + 0.55 * ringNoise);
 
-    // Perturb normal slightly for tactile quartz grain sparkle & concentric brushing
+    // Subtle micro-grain normal perturbation + gentle concentric whisper
     vec2 radialDir = normalize(p + 1e-5);
     vec3 Nmicro = normalize(N + vec3(
-      gVec.x * 0.20 + radialDir.x * (concentric - 0.5) * 0.14,
-      gVec.y * 0.20 + radialDir.y * (concentric - 0.5) * 0.14,
+      gVec.x * 0.14 + radialDir.x * (concentric - 0.5) * 0.022,
+      gVec.y * 0.14 + radialDir.y * (concentric - 0.5) * 0.022,
       0.0
     ));
 
@@ -179,37 +183,43 @@
     float relH = min(0.0, h - avgLocalH) * 1.45 + max(0.0, h) * 0.32 + min(0.0, h) * 0.42;
     float cavityAO = clamp(0.94 + relH, 0.22, 1.12);
 
-    // 360-degree white LED rim inward light wash & slope wrap
-    vec3 Lrim = normalize(vec3(radialDir.x, radialDir.y, 0.34));
+    // Authentic 360-degree LED rim radial falloff (luminous outer perimeter -> moodier center)
+    float radialLight = mix(0.68, 1.12, pow(smoothstep(0.08, 0.985, r), 1.45));
+    vec3 Lrim = normalize(vec3(radialDir.x, radialDir.y, 0.28));
     float rimWrap = max(dot(Nmicro, Lrim), 0.0);
-    float rimFalloff = smoothstep(0.45, 1.0, r);
-    float rimBounce = rimWrap * (0.20 + 0.36 * rimFalloff) + rimFalloff * 0.24;
+    float rimFalloff = smoothstep(0.42, 0.995, r);
+    float rimBounce = rimWrap * (0.16 + 0.40 * rimFalloff) + rimFalloff * 0.26;
 
-    // Warm light-tan quartz sand base palette
-    vec3 sandBase = mix(vec3(0.68, 0.60, 0.49), vec3(0.84, 0.77, 0.66), g1 * 0.65 + g2 * 0.35);
-    sandBase *= 0.94 + 0.08 * concentric;
+    // Neutral-warm dry quartz sand palette + fine salt-and-pepper mineral flecks
+    float baseMix = gDrift * 0.48 + gA * 0.30 + gB * 0.22;
+    vec3 sandBase = mix(vec3(0.56, 0.50, 0.42), vec3(0.80, 0.75, 0.67), baseMix);
+    float darkSpeck = smoothstep(0.86, 0.99, gB);
+    float paleSilica = smoothstep(0.85, 0.99, gA);
+    sandBase *= 1.0 - darkSpeck * 0.21;
+    sandBase += vec3(0.09, 0.085, 0.075) * paleSilica;
+    sandBase *= 0.991 + 0.018 * concentric;
 
-    // Deep warm-umber shadows inside depressions + bright cool-white edge highlight
+    // Deep warm-umber pit shadows + neutral 5500K key light + cool-ivory LED rim wash
     vec3 shadowTint = vec3(0.16, 0.12, 0.09);
-    vec3 keyLightCol = vec3(1.03, 0.98, 0.91);
-    vec3 rimLightCol = vec3(0.93, 0.95, 1.0);
+    vec3 keyLightCol = vec3(0.99, 0.97, 0.94);
+    vec3 rimLightCol = vec3(0.95, 0.97, 1.0);
 
     float directTerm = ndlKey * shadow;
     vec3 lit = sandBase * (
-      shadowTint * (0.38 * cavityAO) +
-      keyLightCol * (0.64 * directTerm * cavityAO + 0.28 * cavityAO) +
-      rimLightCol * (rimBounce * 0.44)
+      shadowTint * (0.34 * cavityAO) +
+      keyLightCol * (0.58 * directTerm * cavityAO + 0.24 * cavityAO) * radialLight +
+      rimLightCol * (rimBounce * 0.42)
     );
 
-    // Subtle quartz micro-sparkle on sunlit grains
+    // Subtle quartz micro-sparkle on sunlit silica grains
     vec3 Hhalf = normalize(Lkey + vec3(0.0, 0.0, 1.0));
-    float glint = pow(max(dot(Nmicro, Hhalf), 0.0), 42.0) * smoothstep(0.66, 0.97, g1) * shadow;
-    lit += vec3(0.95, 0.91, 0.84) * glint * 0.24;
+    float glint = pow(max(dot(Nmicro, Hhalf), 0.0), 46.0) * smoothstep(0.72, 0.98, gA) * shadow;
+    lit += vec3(0.96, 0.94, 0.90) * glint * 0.18;
 
-    // Soft rim edge bounce & subtle darkening right against inner wall
-    float innerWallAO = smoothstep(1.0, 0.955, r);
-    lit *= mix(0.82, 1.0, innerWallAO);
-    lit += vec3(0.82, 0.86, 0.94) * smoothstep(0.92, 0.998, r) * 0.14;
+    // Crisp hairline inner-wall contact AO + luminous inward LED bloom
+    float innerWallAO = smoothstep(1.0, 0.988, r);
+    lit *= mix(0.84, 1.0, innerWallAO);
+    lit += vec3(0.88, 0.91, 0.97) * smoothstep(0.82, 0.995, r) * 0.16;
 
     // Rotating blade shadow & metallic body
     vec2 bladeDir = vec2(cos(uBladeAngle), sin(uBladeAngle));
