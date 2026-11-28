@@ -397,8 +397,11 @@
         { width: 0.013, depth: 0.44, pts: [[0.492, 0.724], [0.398, 0.726]] },
         { width: 0.013, depth: 0.44, pts: [[0.498, 0.758], [0.396, 0.762]] },
         { width: 0.013, depth: 0.44, pts: [[0.488, 0.788], [0.412, 0.798]] },
-        // Lower belly crease
-        { width: 0.015, depth: 0.42, pts: [[0.305, 0.858], [0.475, 0.880], [0.648, 0.855]] }
+        // Pale belly patch contour (upper chest dome above hub + lower belly crescent tucking into right forearm)
+        { width: 0.013, depth: 0.42, pts: [[0.192, 0.505], [0.235, 0.445], [0.320, 0.402], [0.425, 0.392], [0.530, 0.408], [0.618, 0.448]] },
+        { width: 0.013, depth: 0.42, pts: [[0.258, 0.808], [0.355, 0.840], [0.465, 0.838], [0.548, 0.802], [0.586, 0.752]] },
+        // Lower-left outer belly edge into left thigh
+        { width: 0.015, depth: 0.42, pts: [[0.285, 0.862], [0.390, 0.892], [0.495, 0.892]] }
       ];
       this._stampContourStrokes(
         laughStrokes,
